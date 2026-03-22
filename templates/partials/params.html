@@ -1,0 +1,9 @@
+{% for p in params %}
+<label>{{ p.label }}
+    {% if p.type == "float" %}
+    <input type="number" name="param_{{ p.name }}" value="{{ p.default }}" min="{{ p.min }}" max="{{ p.max }}" step="0.01">
+    {% else %}
+    <input type="number" name="param_{{ p.name }}" value="{{ p.default }}" min="{{ p.min }}" max="{{ p.max }}">
+    {% endif %}
+</label>
+{% endfor %}

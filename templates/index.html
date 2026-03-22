@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block content %}
+<h3>Crypto Backtest</h3>
+
+<div class="grid-layout">
+    <!-- Sidebar: Controls -->
+    <div>
+        <form hx-post="/api/backtest" hx-target="#results" hx-indicator="#loading">
+            <label>通貨ペア
+                <select name="symbol">
+                    <option value="BTC">BTC/USDT</option>
+                    <option value="ETH">ETH/USDT</option>
+                    <option value="DOGE">DOGE/USDT</option>
+                </select>
+            </label>
+
+            <label>戦略
+                <select name="strategy"
+                        hx-get="/api/params"
+                        hx-target="#strategy-params"
+                        hx-trigger="change"
+                        hx-swap="innerHTML">
+                    {% for s in strategies %}
+                    <option value="{{ s.name }}">{{ s.description }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+
+            <div id="strategy-params">
+                {% include "partials/params.html" %}
+            </div>
+
+            <label>時間足
+                <select name="granularity">
+                    <option value="5m">5分</option>
+                    <option value="15m">15分</option>
+                    <option value="30m">30分</option>
+                    <option value="1h" selected>1時間</option>
+                    <option value="4h">4時間</option>
+                    <option value="1d">1日</option>
+                </select>
+            </label>
+
+            <label>期間（日数）
+                <input type="number" name="days" value="90" min="7" max="365">
+            </label>
+
+            <label>初期資金 (USDT)
+                <input type="number" name="capital" value="10000" min="100" step="100">
+            </label>
+
+            <button type="submit">
+                バックテスト実行
+                <span id="loading" class="htmx-indicator"><span class="spinner"></span></span>
+            </button>
+        </form>
+    </div>
+
+    <!-- Main: Results -->
+    <div id="results">
+        <div id="chart-container"></div>
+        <p style="opacity:0.5; text-align:center; margin-top:2rem;">
+            パラメータを設定して「バックテスト実行」を押してください
+        </p>
+    </div>
+</div>
+{% endblock %}

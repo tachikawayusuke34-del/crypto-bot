@@ -1,0 +1,73 @@
+<div id="chart-container"></div>
+
+<!-- Metrics -->
+<div class="metric-grid" style="margin-top:1rem;">
+    <div class="metric-card">
+        <div class="value {{ 'positive' if result.total_return_pct > 0 else 'negative' }}">
+            {{ result.total_return_pct }}%
+        </div>
+        <div class="label">総損益</div>
+    </div>
+    <div class="metric-card">
+        <div class="value">{{ result.final_equity }} USDT</div>
+        <div class="label">最終資産</div>
+    </div>
+    <div class="metric-card">
+        <div class="value">{{ result.win_rate }}%</div>
+        <div class="label">勝率</div>
+    </div>
+    <div class="metric-card">
+        <div class="value">{{ result.trade_count }}</div>
+        <div class="label">取引回数</div>
+    </div>
+    <div class="metric-card">
+        <div class="value">{{ result.profit_factor }}</div>
+        <div class="label">プロフィットファクター</div>
+    </div>
+    <div class="metric-card">
+        <div class="value negative">{{ result.max_drawdown_pct }}%</div>
+        <div class="label">最大DD</div>
+    </div>
+    <div class="metric-card">
+        <div class="value">{{ result.sharpe_ratio }}</div>
+        <div class="label">シャープレシオ</div>
+    </div>
+    <div class="metric-card">
+        <div class="value positive">{{ result.avg_win_pct }}%</div>
+        <div class="label">平均利益</div>
+    </div>
+    <div class="metric-card">
+        <div class="value negative">-{{ result.avg_loss_pct }}%</div>
+        <div class="label">平均損失</div>
+    </div>
+</div>
+
+<!-- Trade log -->
+{% if result.trades %}
+<details style="margin-top:1rem;">
+    <summary>取引履歴 ({{ result.trades|length }}件)</summary>
+    <table>
+        <thead>
+            <tr><th>種別</th><th>日時</th><th>価格</th><th>数量</th><th>損益</th></tr>
+        </thead>
+        <tbody>
+            {% for t in result.trades %}
+            <tr>
+                <td>{{ t.type }}</td>
+                <td>{{ t.ts_str }}</td>
+                <td>{{ "%.4f"|format(t.price) }}</td>
+                <td>{{ "%.6f"|format(t.qty) }}</td>
+                <td class="{{ 'positive' if t.get('pnl_pct', 0) > 0 else 'negative' if t.get('pnl_pct', 0) < 0 else '' }}">
+                    {{ ("%.2f"|format(t.pnl_pct) ~ "%") if t.pnl_pct is defined else "-" }}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</details>
+{% endif %}
+
+<!-- Pass chart data to JS -->
+<script>
+    renderChart({{ chart_data | tojson }});
+</script>
