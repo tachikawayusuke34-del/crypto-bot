@@ -19,6 +19,7 @@ from .prompts import (
 )
 from .economic_calendar import get_upcoming_events, get_today_events
 from .news_fetcher import fetch_news, format_news_for_prompt
+from .push import add_subscription, get_vapid_public_key, send_push_all
 
 logger = logging.getLogger("analysis")
 router = APIRouter(prefix="/analysis", tags=["analysis"])
@@ -162,6 +163,16 @@ async def confirm_entry(request: Request,
 
     logger.info(f"エントリー確定: {symbol} {direction} @ {entry_price} TP={tp1}/{tp2} SL={sl}")
 
+    # Push通知送信
+    import asyncio
+    asyncio.get_event_loop().run_in_executor(
+        None, send_push_all,
+        "エントリー確定",
+        f"{symbol} {direction} @ {entry_price:,.2f} USDT\nTP: {tp1:,.2f} / SL: {sl:,.2f} / {leverage}x",
+        "/analysis",
+        f"entry-{symbol}-{datetime.now().strftime('%H%M%S')}",
+    )
+
     return HTMLResponse(f"""
     <div class="entry-confirmed" style="padding:1rem; background:var(--pico-card-background-color); border-radius:8px; border-left:4px solid #22c55e;">
         <strong style="color:#22c55e;">エントリー確定</strong>
@@ -182,6 +193,21 @@ async def get_entries():
         except Exception:
             pass
     return []
+
+
+# ==================== Push通知 ====================
+@router.get("/api/vapid-public-key")
+async def vapid_key():
+    """VAPID公開鍵を返す"""
+    return {"publicKey": get_vapid_public_key()}
+
+
+@router.post("/api/push-subscribe")
+async def push_subscribe(request: Request):
+    """Push通知サブスクリプションを登録"""
+    body = await request.json()
+    added = add_subscription(body)
+    return {"ok": True, "added": added}
 
 
 # ==================== ヘルパー ====================

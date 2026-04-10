@@ -61,6 +61,16 @@ async def lifespan(app: FastAPI):
 app = FastAPI(lifespan=lifespan)
 app.include_router(webhook_router)
 app.include_router(analysis_router)
+
+
+# Service Worker をルートスコープで配信 (PWA要件)
+@app.get("/sw.js")
+async def service_worker():
+    from fastapi.responses import FileResponse
+    return FileResponse("static/sw.js", media_type="application/javascript",
+                        headers={"Service-Worker-Allowed": "/"})
+
+
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 
