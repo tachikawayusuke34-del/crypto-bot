@@ -18,9 +18,7 @@
 <!-- エントリー確認フォーム -->
 <div class="entry-card" id="entry-form-card">
   <h4 style="margin:0 0 0.5rem; font-size:0.9rem;">エントリー確認 (フェーズA)</h4>
-  <form hx-post="/analysis/api/confirm-entry"
-        hx-target="#entry-confirm-result"
-        hx-swap="innerHTML">
+  <form id="entry-form" onsubmit="submitEntry(event)">
 
     <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.4rem;">
       <label>方向
@@ -86,9 +84,7 @@
     コピー
   </button>
   <button class="gen-btn outline" style="font-size:0.72rem; padding:0.25rem 0.6rem;"
-          hx-post="/analysis/api/generate"
-          hx-target="#tab-body"
-          hx-vals='js:{symbol: document.getElementById("sel-symbol").value, timeframe: document.getElementById("sel-timeframe").value, tab: "{{ tab }}"}'>
+          data-regenerate onclick="doGenerate()">
     再生成
   </button>
 </div>
@@ -98,12 +94,47 @@ function copyAnalysis() {
   const el = document.getElementById('analysis-text');
   if (el) {
     navigator.clipboard.writeText(el.innerText).then(() => {
-      // 一時的にフィードバック
       const btn = event.target;
       const orig = btn.textContent;
       btn.textContent = 'Copied!';
       setTimeout(() => btn.textContent = orig, 1500);
     });
+  }
+}
+
+function submitEntry(e) {
+  e.preventDefault();
+  const form = document.getElementById('entry-form');
+  const fd = new FormData(form);
+  const body = new URLSearchParams(fd);
+  const result = document.getElementById('entry-confirm-result');
+  result.innerHTML = '<p style="opacity:0.5;">送信中...</p>';
+  fetch('/analysis/api/confirm-entry', {method:'POST', body})
+    .then(r => r.text())
+    .then(html => {
+      result.innerHTML = html;
+      // ブラウザ通知
+      const sym = fd.get('symbol') || 'BTC';
+      const dir = fd.get('direction') || '';
+      const price = fd.get('entry_price') || '';
+      sendEntryNotification(sym, dir, price);
+    })
+    .catch(err => { result.innerHTML = '<p style="color:#ef4444;">エラー: ' + err.message + '</p>'; });
+}
+
+function sendEntryNotification(symbol, direction, price) {
+  if (!('Notification' in window)) return;
+  const show = () => {
+    new Notification('エントリー確定', {
+      body: symbol + ' ' + direction + ' @ ' + Number(price).toLocaleString() + ' USDT',
+      icon: 'https://s3-symbol-logo.tradingview.com/crypto/XTVCBTC--big.svg',
+      tag: 'entry-' + Date.now(),
+    });
+  };
+  if (Notification.permission === 'granted') {
+    show();
+  } else if (Notification.permission !== 'denied') {
+    Notification.requestPermission().then(p => { if (p === 'granted') show(); });
   }
 }
 </script>

@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from .claude_client import generate_analysis, get_elite_signals_summary
+from .claude_client import generate_analysis, get_elite_signals_summary, fetch_current_price
 from .prompts import (
     SYSTEM_PROMPT,
     technical_prompt,
@@ -18,6 +18,7 @@ from .prompts import (
     entry_prompt,
 )
 from .economic_calendar import get_upcoming_events, get_today_events
+from .news_fetcher import fetch_news, format_news_for_prompt
 
 logger = logging.getLogger("analysis")
 router = APIRouter(prefix="/analysis", tags=["analysis"])
@@ -75,7 +76,15 @@ async def generate_tab(request: Request,
     if tab == "technical":
         prompt = technical_prompt(symbol, tf_label, elite)
     elif tab == "fundamental":
-        prompt = fundamental_prompt(symbol, elite)
+        # ニュースを並列取得してプロンプトに含める
+        import asyncio
+        loop = asyncio.get_event_loop()
+        macro_items = await loop.run_in_executor(None, fetch_news, "macro", 4)
+        crypto_items = await loop.run_in_executor(None, fetch_news, "crypto", 4)
+        macro_text = format_news_for_prompt(macro_items, max_chars=2000)
+        crypto_text = format_news_for_prompt(crypto_items, max_chars=2000)
+        prompt = fundamental_prompt(symbol, elite,
+                                    macro_news=macro_text, crypto_news=crypto_text)
     elif tab == "economic":
         upcoming = get_upcoming_events(14)
         today = get_today_events()
@@ -85,7 +94,12 @@ async def generate_tab(request: Request,
         today_str = "\n".join(
             f"- {e['name']}: {e['description']}" for e in today
         ) or ""
-        prompt = economic_prompt(symbol, upcoming_str, today_str)
+        # リアルタイム価格取得
+        import asyncio
+        price_data = await asyncio.get_event_loop().run_in_executor(
+            None, fetch_current_price, symbol
+        )
+        prompt = economic_prompt(symbol, upcoming_str, today_str, price_data=price_data)
     elif tab == "entry":
         prompt = entry_prompt(symbol, "(テクニカル分析を参照)", "(ファンダメンタル分析を参照)",
                               "(経済指標分析を参照)", elite)

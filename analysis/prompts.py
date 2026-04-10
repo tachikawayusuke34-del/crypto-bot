@@ -33,11 +33,24 @@ def technical_prompt(symbol: str, timeframe: str, elite_signals: str) -> str:
 """
 
 
-def fundamental_prompt(symbol: str, elite_signals: str) -> str:
+def fundamental_prompt(symbol: str, elite_signals: str,
+                       macro_news: str = "", crypto_news: str = "") -> str:
+    news_section = ""
+    if macro_news or crypto_news:
+        news_section = "\n## 最新ニュース（リアルタイム取得）\n"
+        news_section += "以下は各ニュースサイトから取得した最新ヘッドラインです。\n"
+        news_section += "これらの情報を踏まえて各項目を分析してください。\n\n"
+        if macro_news:
+            news_section += "### マクロ経済ニュース\n"
+            news_section += f"{macro_news}\n\n"
+        if crypto_news:
+            news_section += "### 暗号資産ニュース\n"
+            news_section += f"{crypto_news}\n\n"
+
     return f"""\
 ## タスク
 {symbol}USDTに影響するファンダメンタル要因を分析してください。
-
+{news_section}
 ## 分析項目（すべて含めること）
 1. **地政学リスク** — 中東情勢・戦争リスク・制裁動向
 2. **DXY (ドル指数)** — ドル強弱と暗号資産との逆相関
@@ -51,11 +64,16 @@ def fundamental_prompt(symbol: str, elite_signals: str) -> str:
 
 ## 出力形式
 各項目を見出し付きで分析（各2-4行）。
+ニュースを引用する際は必ず **[ソース名]** を明記してください。
 最後に「ファンダ総合」として現在の環境がリスクオン/オフか判断。
+
+## ニュースソース一覧（参照元として表示）
+Bloomberg / Reuters / CNBC / CNN / Financial Times / CoinDesk / Cointelegraph / The Block / CoinPost
 """
 
 
-def economic_prompt(symbol: str, upcoming_events: str, today_events: str) -> str:
+def economic_prompt(symbol: str, upcoming_events: str, today_events: str,
+                    price_data: dict | None = None) -> str:
     today_section = ""
     if today_events:
         today_section = f"""
@@ -63,10 +81,30 @@ def economic_prompt(symbol: str, upcoming_events: str, today_events: str) -> str
 {today_events}
 上記指標の予想値と、各シナリオ（上振れ/一致/下振れ）での{symbol}への影響を具体的に分析してください。
 """
+    price_section = ""
+    if price_data:
+        last = price_data.get("last", "?")
+        high = price_data.get("high24h", "?")
+        low = price_data.get("low24h", "?")
+        open24 = price_data.get("open24h", "?")
+        try:
+            chg = (float(last) - float(open24)) / float(open24) * 100
+            chg_str = f"{chg:+.2f}%"
+        except (ValueError, ZeroDivisionError):
+            chg_str = "N/A"
+        price_section = f"""
+## {symbol}USDT リアルタイム価格（考察生成時点）
+- **現在価格**: {last} USDT
+- **24h高値**: {high} USDT
+- **24h安値**: {low} USDT
+- **24h変動率**: {chg_str}
+
+上記の現在価格を基準に、各指標発表後の具体的な価格シナリオ（上昇/下落ターゲット）を提示してください。
+"""
     return f"""\
 ## タスク
 今後の米国経済指標が{symbol}USDTに与える影響を分析してください。
-
+{price_section}
 ## 今後の発表予定
 {upcoming_events}
 {today_section}

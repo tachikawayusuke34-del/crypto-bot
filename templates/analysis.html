@@ -226,13 +226,9 @@
         <option value="{{ tf.value }}">{{ tf.label }}</option>
         {% endfor %}
       </select>
-      <button class="gen-btn" id="btn-generate"
-              hx-post="/analysis/api/generate"
-              hx-target="#tab-body"
-              hx-indicator="#gen-loading"
-              hx-vals='js:{symbol: document.getElementById("sel-symbol").value, timeframe: document.getElementById("sel-timeframe").value, tab: document.getElementById("sel-tab").value}'>
+      <button class="gen-btn" id="btn-generate" onclick="doGenerate()">
         考察を生成
-        <span id="gen-loading" class="htmx-indicator"><span class="spinner"></span></span>
+        <span id="gen-loading" style="display:none;"><span class="spinner"></span></span>
       </button>
     </div>
 
@@ -295,13 +291,85 @@ function createChart() {
 
 function updateChart() { createChart(); }
 
+// 生成済みキャッシュ {tab: html}
+const cache = {};
+let currentController = null; // AbortController for in-flight request
+
 function switchTab(btn) {
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
-  document.getElementById('sel-tab').value = btn.dataset.tab;
+  const tab = btn.dataset.tab;
+  document.getElementById('sel-tab').value = tab;
+
+  // キャッシュがあれば即表示
+  if (cache[tab]) {
+    document.getElementById('tab-body').innerHTML = cache[tab];
+  } else {
+    // まだ生成してないタブは自動生成
+    doGenerate();
+  }
+}
+
+function doGenerate() {
+  // 前のリクエストをキャンセル
+  if (currentController) {
+    currentController.abort();
+    currentController = null;
+  }
+
+  const symbol = document.getElementById('sel-symbol').value;
+  const timeframe = document.getElementById('sel-timeframe').value;
+  const tab = document.getElementById('sel-tab').value;
+  const btn = document.getElementById('btn-generate');
+  const loading = document.getElementById('gen-loading');
+  const target = document.getElementById('tab-body');
+
+  currentController = new AbortController();
+  const requestTab = tab; // クロージャで保持
+
+  btn.disabled = true;
+  loading.style.display = 'inline-block';
+
+  const msgs = {
+    technical: 'テクニカル分析を生成中...',
+    fundamental: 'ニュース取得＋ファンダ分析を生成中...（40秒ほどかかります）',
+    economic: '経済指標分析を生成中...',
+    entry: 'エントリー根拠を生成中...',
+  };
+  target.innerHTML = '<div style="text-align:center;margin-top:3rem;">' +
+    '<div class="spinner" style="width:2rem;height:2rem;margin:0 auto 1rem;border-width:3px;"></div>' +
+    '<p style="opacity:0.7;font-size:15px;">' + (msgs[tab] || '生成中...') + '</p></div>';
+
+  const body = new URLSearchParams({symbol, timeframe, tab});
+  fetch('/analysis/api/generate', {method: 'POST', body, signal: currentController.signal})
+    .then(r => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    })
+    .then(html => {
+      cache[requestTab] = html;
+      // 今のアクティブタブと一致する場合のみ表示
+      if (document.getElementById('sel-tab').value === requestTab) {
+        target.innerHTML = html;
+      }
+    })
+    .catch(err => {
+      if (err.name === 'AbortError') return; // キャンセルは無視
+      target.innerHTML = '<p style="color:#ef4444;text-align:center;margin-top:3rem;">エラー: ' + err.message + '</p>';
+    })
+    .finally(() => {
+      currentController = null;
+      btn.disabled = false;
+      loading.style.display = 'none';
+    });
 }
 
 createChart();
+
+// ページ読込時に通知許可をリクエスト
+if ('Notification' in window && Notification.permission === 'default') {
+  Notification.requestPermission();
+}
 </script>
 </body>
 </html>

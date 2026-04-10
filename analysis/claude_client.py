@@ -67,25 +67,72 @@ def get_elite_signals_summary(symbol_filter: str = "", limit: int = 30) -> str:
     return "\n".join(lines)
 
 
+def fetch_current_price(symbol: str) -> dict | None:
+    """OKX公開APIから現在価格を取得"""
+    import requests as _req
+    mapping = {
+        "BTC": "BTC-USDT-SWAP",
+        "ETH": "ETH-USDT-SWAP",
+        "DOGE": "DOGE-USDT-SWAP",
+        "XRP": "XRP-USDT-SWAP",
+        "XAU": "XAU-USDT-SWAP",
+    }
+    inst_id = mapping.get(symbol.upper(), f"{symbol.upper()}-USDT-SWAP")
+    try:
+        resp = _req.get(
+            "https://www.okx.com/api/v5/market/ticker",
+            params={"instId": inst_id},
+            timeout=5,
+        )
+        data = resp.json().get("data", [])
+        if data:
+            d = data[0]
+            return {
+                "symbol": inst_id,
+                "last": d.get("last", ""),
+                "high24h": d.get("high24h", ""),
+                "low24h": d.get("low24h", ""),
+                "vol24h": d.get("volCcy24h", ""),
+                "change24h": d.get("last", ""),
+                "open24h": d.get("open24h", ""),
+            }
+    except Exception as e:
+        logger.warning(f"価格取得エラー ({symbol}): {e}")
+    return None
+
+
 async def generate_analysis(system: str, user_prompt: str) -> str:
-    """Claude APIを呼び出して考察テキストを生成"""
+    """Claude APIを呼び出して考察テキストを生成（リトライ付き）"""
     if not ANTHROPIC_API_KEY:
         return "**エラー**: ANTHROPIC_API_KEY が .env に設定されていません。\n\n`.env` ファイルに以下を追加してください:\n```\nANTHROPIC_API_KEY=sk-ant-...\n```"
 
     try:
         import anthropic
-        client = anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY)
-
-        message = await client.messages.create(
-            model=MODEL,
-            max_tokens=MAX_TOKENS,
-            system=system,
-            messages=[{"role": "user", "content": user_prompt}],
-        )
-        return message.content[0].text
-
     except ImportError:
         return "**エラー**: `anthropic` パッケージが未インストールです。\n```\npip install anthropic\n```"
-    except Exception as e:
-        logger.error(f"Claude API エラー: {e}")
-        return f"**API エラー**: {e}"
+
+    import asyncio
+    client = anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY)
+    max_retries = 3
+
+    for attempt in range(max_retries):
+        try:
+            message = await client.messages.create(
+                model=MODEL,
+                max_tokens=MAX_TOKENS,
+                system=system,
+                messages=[{"role": "user", "content": user_prompt}],
+            )
+            return message.content[0].text
+
+        except anthropic.APIStatusError as e:
+            if e.status_code in (429, 529) and attempt < max_retries - 1:
+                wait = (attempt + 1) * 5
+                logger.warning(f"API {e.status_code}, {wait}秒後リトライ ({attempt+1}/{max_retries})")
+                await asyncio.sleep(wait)
+                continue
+            logger.error(f"Claude API エラー: {e}")
+            return f"**API エラー**: {e}"
+        except Exception as e:
+            logger.error(f"Claude API エラー: {e}")
+            return f"**API エラー**: {e}"
