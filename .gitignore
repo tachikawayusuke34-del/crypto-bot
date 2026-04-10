@@ -1,1 +1,7 @@
-cache.db 
+cache.db
+.env
+__pycache__/
+*.pyc
+logs/
+data/
+.mcp.json

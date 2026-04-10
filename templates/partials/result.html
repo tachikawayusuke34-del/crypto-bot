@@ -40,6 +40,24 @@
         <div class="value negative">-{{ result.avg_loss_pct }}%</div>
         <div class="label">平均損失</div>
     </div>
+    {% if result.leverage and result.leverage > 1 %}
+    <div class="metric-card">
+        <div class="value">{{ result.leverage }}x</div>
+        <div class="label">レバレッジ</div>
+    </div>
+    <div class="metric-card">
+        <div class="value {{ 'negative' if result.min_margin_ratio != '-' and result.min_margin_ratio < 20 else '' }}">
+            {{ result.min_margin_ratio }}{% if result.min_margin_ratio != '-' %}%{% endif %}
+        </div>
+        <div class="label">最低証拠金維持率</div>
+    </div>
+    {% if result.liquidated_count > 0 %}
+    <div class="metric-card">
+        <div class="value negative">{{ result.liquidated_count }}回</div>
+        <div class="label">ロスカット</div>
+    </div>
+    {% endif %}
+    {% endif %}
 </div>
 
 <!-- Trade log -->

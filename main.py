@@ -1,6 +1,9 @@
+import json
+import logging
 import time
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import pandas as pd
 from fastapi import FastAPI, Request, Form
@@ -15,7 +18,12 @@ from strategies.rsi_reversal import RSIReversalStrategy
 from strategies.bollinger import BollingerStrategy
 from strategies.funding_rate import FundingRateStrategy
 from strategies.head_and_shoulders import HeadAndShouldersShortStrategy, InverseHeadAndShouldersLongStrategy
+from strategies.ema_pinbar import EMA10PinBarStrategy
 from backtest.engine import run_backtest
+from bot.webhook import router as webhook_router
+from bot.orchestrator import run_orchestrator, REPORT_FILE
+from bot.demo_trader import get_current_price
+from analysis import router as analysis_router
 
 # Strategy registry
 STRATEGIES = {
@@ -26,8 +34,22 @@ STRATEGIES = {
         FundingRateStrategy(),
         HeadAndShouldersShortStrategy(),
         InverseHeadAndShouldersLongStrategy(),
+        EMA10PinBarStrategy(),
     ]
 }
+
+
+# --- ロギング設定 (bot.log) ---
+_log_dir = Path(__file__).resolve().parent / "logs"
+_log_dir.mkdir(exist_ok=True)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[
+        logging.FileHandler(_log_dir / "bot.log", encoding="utf-8"),
+        logging.StreamHandler(),
+    ],
+)
 
 
 @asynccontextmanager
@@ -37,8 +59,188 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.include_router(webhook_router)
+app.include_router(analysis_router)
 app.mount("/static", StaticFiles(directory="static"), name="static")
+
+
+# --- Agent endpoints ---
+@app.post("/api/agent/run")
+async def agent_run(request: Request):
+    """オーケストレーターを起動する。"""
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    symbol = body.get("symbol", "BTC")
+    granularity = body.get("granularity", "30m")
+    days = body.get("days", 90)
+    result = await run_orchestrator(symbol, granularity, days)
+    # HTMX からのリクエストには HTML スニペットを返す
+    if request.headers.get("HX-Request"):
+        update = result.get("update", {})
+        action = update.get("action", "none")
+        cands = result.get("optimization", {}).get("candidates_found", 0)
+        elapsed = result.get("elapsed_sec", 0)
+        return HTMLResponse(
+            f'<p style="color:var(--pico-primary);">'
+            f'完了 ({elapsed}秒) — 候補{cands}件 / 判定: {action}</p>'
+        )
+    return result
+
+
+@app.get("/api/agent/report")
+async def agent_report():
+    """最新の report.json を返す。"""
+    if REPORT_FILE.exists():
+        return json.loads(REPORT_FILE.read_text(encoding="utf-8"))
+    return {"error": "レポート未生成"}
+
+
 templates = Jinja2Templates(directory="templates")
+
+_data_dir = Path(__file__).resolve().parent / "data"
+
+
+@app.get("/bot", response_class=HTMLResponse)
+async def bot_dashboard(request: Request):
+    return templates.TemplateResponse("bot.html", {"request": request})
+
+
+@app.get("/api/bot/status")
+async def bot_status_json():
+    """positions / trades / status をまとめて返す JSON API。"""
+    return await _gather_dashboard_data()
+
+
+@app.get("/api/bot/status-html", response_class=HTMLResponse)
+async def bot_status_html(request: Request):
+    """ダッシュボード用 HTMX パーシャル。"""
+    data = await _gather_dashboard_data()
+    return templates.TemplateResponse("partials/dashboard.html", {
+        "request": request,
+        **data,
+    })
+
+
+async def _gather_dashboard_data() -> dict:
+    import csv, subprocess
+
+    # --- positions.json ---
+    positions_file = _data_dir / "positions.json"
+    positions = []
+    try:
+        raw = json.loads(positions_file.read_text(encoding="utf-8"))
+        for symbol, pos in raw.items():
+            if pos is None:
+                continue
+            price = await get_current_price(symbol)
+            entry = pos["entry"]
+            if pos["side"] == "long":
+                upnl = (price - entry) / entry * 100 if price else 0
+            else:
+                upnl = (entry - price) / entry * 100 if price else 0
+            positions.append({
+                "symbol": symbol,
+                "side": pos["side"],
+                "entry": entry,
+                "tp": pos["tp"],
+                "sl": pos["sl"],
+                "current_price": price or 0,
+                "unrealized_pnl": round(upnl, 2),
+            })
+    except (FileNotFoundError, json.JSONDecodeError):
+        pass
+
+    # --- trades.csv (直近10件) ---
+    trades_file = _data_dir / "trades.csv"
+    trades = []
+    try:
+        with open(trades_file, "r") as f:
+            rows = list(csv.DictReader(f))
+        for row in rows[-10:]:
+            try:
+                ts = int(row["timestamp"])
+                trades.append({
+                    "ts_str": datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%m-%d %H:%M"),
+                    "symbol": row["symbol"],
+                    "side": row["side"],
+                    "entry": float(row["entry"]),
+                    "exit": float(row["exit"]),
+                    "pnl_pct": float(row["pnl_pct"]),
+                    "reason": row["reason"],
+                })
+            except (ValueError, KeyError):
+                continue
+        trades.reverse()
+    except FileNotFoundError:
+        pass
+
+    # --- 本日損益 ---
+    today_start = int(datetime.now(timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0,
+    ).timestamp())
+    today_pnl = 0.0
+    try:
+        with open(trades_file, "r") as f:
+            for row in csv.DictReader(f):
+                try:
+                    if int(row["timestamp"]) >= today_start:
+                        today_pnl += float(row["pnl_pct"])
+                except (ValueError, KeyError):
+                    continue
+    except FileNotFoundError:
+        pass
+
+    # --- scheduler プロセス確認 (コマンドラインに "scheduler" を含むpythonプロセス) ---
+    scheduler_running = False
+    try:
+        result = subprocess.run(
+            ["wmic", "process", "where", "name='python.exe'", "get", "CommandLine"],
+            capture_output=True, text=True, timeout=5,
+        )
+        scheduler_running = "scheduler" in result.stdout.lower()
+    except Exception:
+        pass
+
+    # --- 最終チェック時刻 (bot.logの最終行から) ---
+    last_check = None
+    log_file = Path(__file__).resolve().parent / "logs" / "bot.log"
+    try:
+        lines = log_file.read_text(encoding="utf-8").strip().split("\n")
+        for line in reversed(lines):
+            if "サイクル" in line or "シグナル" in line:
+                last_check = line[:19]
+                break
+    except FileNotFoundError:
+        pass
+
+    # --- report.json ---
+    report = None
+    try:
+        report = json.loads(REPORT_FILE.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        pass
+
+    total_trades = 0
+    try:
+        with open(trades_file, "r") as f:
+            total_trades = sum(1 for _ in csv.DictReader(f))
+    except FileNotFoundError:
+        pass
+
+    return {
+        "positions": positions,
+        "trades": trades,
+        "report": report,
+        "status": {
+            "scheduler_running": scheduler_running,
+            "last_check": last_check,
+            "today_pnl": round(today_pnl, 2),
+            "total_trades": total_trades,
+        },
+    }
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -71,6 +273,8 @@ async def do_backtest(request: Request):
     granularity = form.get("granularity", "1h")
     days = int(form.get("days", 90))
     capital = float(form.get("capital", 10000))
+    leverage = int(form.get("leverage", 1))
+    leverage = max(1, min(20, leverage))
 
     strat = STRATEGIES.get(strategy_name)
     if not strat:
@@ -79,12 +283,15 @@ async def do_backtest(request: Request):
     # Parse strategy params
     params = {}
     for p in strat.params_schema():
-        val = form.get(f"param_{p['name']}")
-        if val is not None:
-            if p["type"] == "float":
-                params[p["name"]] = float(val)
-            else:
-                params[p["name"]] = int(val)
+        if p["type"] == "bool":
+            params[p["name"]] = form.get(f"param_{p['name']}") == "1"
+        else:
+            val = form.get(f"param_{p['name']}")
+            if val is not None:
+                if p["type"] == "float":
+                    params[p["name"]] = float(val)
+                else:
+                    params[p["name"]] = int(val)
 
     # Time range
     end_ts = int(time.time() * 1000)
@@ -114,7 +321,7 @@ async def do_backtest(request: Request):
     df = strat.generate_signals(df, params)
 
     # Run backtest
-    result = run_backtest(df, initial_capital=capital)
+    result = run_backtest(df, initial_capital=capital, leverage=leverage)
 
     # Format trade timestamps
     for t in result["trades"]:
@@ -151,6 +358,7 @@ def _build_chart_data(df: pd.DataFrame, result: dict, strategy_name: str) -> dic
         "bb_mid": "BB中央",
         "bb_lower": "BB下限",
         "neckline": "ネックライン",
+        "ema10": "EMA10",
     }
     for col, name in overlay_cols.items():
         if col in df.columns:
@@ -164,13 +372,37 @@ def _build_chart_data(df: pd.DataFrame, result: dict, strategy_name: str) -> dic
     # Markers for trades
     markers = []
     for t in result["trades"]:
-        if t["type"] == "BUY":
+        if t["type"] == "LIQUIDATED":
+            markers.append({
+                "time": t["ts"] // 1000,
+                "position": "aboveBar",
+                "color": "#dc2626",
+                "shape": "circle",
+                "text": "LIQUIDATED",
+            })
+        elif t["type"] == "BUY":
             markers.append({
                 "time": t["ts"] // 1000,
                 "position": "belowBar",
                 "color": "#22c55e",
                 "shape": "arrowUp",
                 "text": "BUY",
+            })
+        elif t["type"] == "SHORT":
+            markers.append({
+                "time": t["ts"] // 1000,
+                "position": "aboveBar",
+                "color": "#f97316",
+                "shape": "arrowDown",
+                "text": "SHORT",
+            })
+        elif "CLOSE SHORT" in t["type"]:
+            markers.append({
+                "time": t["ts"] // 1000,
+                "position": "belowBar",
+                "color": "#8b5cf6",
+                "shape": "arrowUp",
+                "text": f"CLOSE {t.get('pnl_pct', '')}%",
             })
         elif "SELL" in t["type"]:
             markers.append({

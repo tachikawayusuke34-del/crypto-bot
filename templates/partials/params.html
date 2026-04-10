@@ -1,6 +1,8 @@
 {% for p in params %}
 <label>{{ p.label }}
-    {% if p.type == "float" %}
+    {% if p.type == "bool" %}
+    <input type="checkbox" name="param_{{ p.name }}" value="1" {% if p.default %}checked{% endif %}>
+    {% elif p.type == "float" %}
     <input type="number" name="param_{{ p.name }}" value="{{ p.default }}" min="{{ p.min }}" max="{{ p.max }}" step="0.01">
     {% else %}
     <input type="number" name="param_{{ p.name }}" value="{{ p.default }}" min="{{ p.min }}" max="{{ p.max }}">

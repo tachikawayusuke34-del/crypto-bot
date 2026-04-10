@@ -1,0 +1,109 @@
+{% if tab == "economic" and today_events %}
+<div style="margin-bottom:0.75rem;">
+  {% for ev in today_events %}
+  <div style="background:#ef444420; border:1px solid #ef4444; border-radius:8px; padding:0.6rem; margin-bottom:0.4rem;">
+    <strong style="color:#ef4444;">本日発表</strong> {{ ev.name }}
+    <br><small>{{ ev.description }}</small>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<!-- 考察本文（編集可能） -->
+<div class="editable-content" contenteditable="true" id="analysis-text">
+{{ content | replace("\n", "<br>") | safe }}
+</div>
+
+{% if tab == "entry" and entry_data != "null" %}
+<!-- エントリー確認フォーム -->
+<div class="entry-card" id="entry-form-card">
+  <h4 style="margin:0 0 0.5rem; font-size:0.9rem;">エントリー確認 (フェーズA)</h4>
+  <form hx-post="/analysis/api/confirm-entry"
+        hx-target="#entry-confirm-result"
+        hx-swap="innerHTML">
+
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.4rem;">
+      <label>方向
+        <select name="direction" id="entry-direction">
+          <option value="LONG">LONG</option>
+          <option value="SHORT">SHORT</option>
+        </select>
+      </label>
+      <label>レバレッジ
+        <input type="number" name="leverage" id="entry-leverage" value="10" min="1" max="20">
+      </label>
+      <label>エントリー価格
+        <input type="number" name="entry_price" id="entry-price" step="any">
+      </label>
+      <label>ストップロス
+        <input type="number" name="sl" id="entry-sl" step="any">
+      </label>
+      <label>TP1 (部分利確)
+        <input type="number" name="tp1" id="entry-tp1" step="any">
+      </label>
+      <label>TP2 (最終)
+        <input type="number" name="tp2" id="entry-tp2" step="any">
+      </label>
+    </div>
+
+    <input type="hidden" name="symbol" value="{{ symbol }}">
+
+    <button type="submit" class="gen-btn" style="margin-top:0.5rem; width:100%; background:#22c55e; border-color:#22c55e;">
+      エントリー確定 (デモ)
+    </button>
+  </form>
+  <div id="entry-confirm-result"></div>
+</div>
+
+<script>
+// Claudeの提案値をフォームに自動入力
+(function() {
+  try {
+    const data = {{ entry_data | safe }};
+    if (data) {
+      const dir = document.getElementById('entry-direction');
+      const price = document.getElementById('entry-price');
+      const sl = document.getElementById('entry-sl');
+      const tp1 = document.getElementById('entry-tp1');
+      const tp2 = document.getElementById('entry-tp2');
+      const lev = document.getElementById('entry-leverage');
+
+      if (data.direction && dir) dir.value = data.direction;
+      if (data.entry_price && price) price.value = data.entry_price;
+      if (data.stop_loss && sl) sl.value = data.stop_loss;
+      if (data.take_profit_1 && tp1) tp1.value = data.take_profit_1;
+      if (data.take_profit_2 && tp2) tp2.value = data.take_profit_2;
+      if (data.leverage && lev) lev.value = Math.min(data.leverage, 20);
+    }
+  } catch(e) { console.warn('Entry data parse error:', e); }
+})();
+</script>
+{% endif %}
+
+<div style="margin-top:0.75rem; display:flex; gap:0.5rem; justify-content:flex-end;">
+  <button class="gen-btn outline" style="font-size:0.72rem; padding:0.25rem 0.6rem;"
+          onclick="copyAnalysis()">
+    コピー
+  </button>
+  <button class="gen-btn outline" style="font-size:0.72rem; padding:0.25rem 0.6rem;"
+          hx-post="/analysis/api/generate"
+          hx-target="#tab-body"
+          hx-vals='js:{symbol: document.getElementById("sel-symbol").value, timeframe: document.getElementById("sel-timeframe").value, tab: "{{ tab }}"}'>
+    再生成
+  </button>
+</div>
+
+<script>
+function copyAnalysis() {
+  const el = document.getElementById('analysis-text');
+  if (el) {
+    navigator.clipboard.writeText(el.innerText).then(() => {
+      // 一時的にフィードバック
+      const btn = event.target;
+      const orig = btn.textContent;
+      btn.textContent = 'Copied!';
+      setTimeout(() => btn.textContent = orig, 1500);
+    });
+  }
+}
+</script>

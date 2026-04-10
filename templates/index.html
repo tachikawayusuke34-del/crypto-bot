@@ -1,11 +1,16 @@
 {% extends "base.html" %}
 {% block content %}
 <h3>Crypto Backtest</h3>
+<nav style="margin-bottom:1rem;">
+    <a href="/" role="button" style="padding:0.3rem 0.8rem; font-size:0.85rem;">Backtest</a>
+    <a href="/bot" role="button" class="outline" style="padding:0.3rem 0.8rem; font-size:0.85rem;">Dashboard</a>
+    <a href="/analysis" role="button" class="outline" style="padding:0.3rem 0.8rem; font-size:0.85rem;">Analysis</a>
+</nav>
 
 <div class="grid-layout">
     <!-- Sidebar: Controls -->
     <div>
-        <form hx-post="/api/backtest" hx-target="#results" hx-indicator="#loading">
+        <form id="backtest-form">
             <label>通貨ペア
                 <select name="symbol">
                     <option value="BTC">BTC/USDT</option>
@@ -49,7 +54,15 @@
                 <input type="number" name="capital" value="10000" min="100" step="100">
             </label>
 
-            <button type="submit">
+            <label>レバレッジ
+                <input type="number" name="leverage" value="1" min="1" max="20">
+            </label>
+
+            <button type="submit"
+                    hx-post="/api/backtest"
+                    hx-target="#results"
+                    hx-include="#backtest-form"
+                    hx-indicator="#loading">
                 バックテスト実行
                 <span id="loading" class="htmx-indicator"><span class="spinner"></span></span>
             </button>

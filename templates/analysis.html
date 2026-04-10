@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Analysis - Crypto Bot</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+<script src="https://unpkg.com/htmx.org@2.0.4"></script>
+<style>
+  :root { --pico-font-size: 15px; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #0e1117; color: #e0e0e0; }
+
+  /* ナビ */
+  .top-nav {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.4rem 0.75rem;
+    background: #131722;
+    border-bottom: 1px solid #1e2433;
+  }
+  .top-nav a {
+    padding: 0.25rem 0.7rem;
+    font-size: 0.82rem;
+    border-radius: 6px;
+    text-decoration: none;
+    color: #aab;
+    border: 1px solid #333;
+    transition: all 0.15s;
+  }
+  .top-nav a:hover { color: #fff; border-color: #555; }
+  .top-nav a.active { background: var(--pico-primary); color: #fff; border-color: var(--pico-primary); }
+
+  /* メインレイアウト 60:40 */
+  .analysis-layout {
+    display: grid;
+    grid-template-columns: 60fr 40fr;
+    gap: 0;
+    height: calc(100vh - 45px);
+  }
+
+  /* チャート */
+  .chart-panel {
+    min-height: 0;
+    background: #131722;
+  }
+
+  /* 考察パネル */
+  .insight-panel {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    background: #171c28;
+    border-left: 1px solid #1e2433;
+    padding: 0.6rem 0.75rem;
+  }
+
+  /* コントロール */
+  .controls-bar {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-bottom: 0.4rem;
+    flex-shrink: 0;
+  }
+  .controls-bar select {
+    margin: 0;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.9rem;
+    min-width: auto;
+    width: auto;
+    background: #1e2433;
+    border: 1px solid #2a3040;
+    color: #e0e0e0;
+    border-radius: 6px;
+  }
+
+  /* タブ */
+  .tabs {
+    display: flex;
+    gap: 2px;
+    margin-bottom: 0;
+    border-bottom: 2px solid #2a3040;
+    flex-shrink: 0;
+  }
+  .tab-btn {
+    padding: 0.5rem 1rem;
+    font-size: 0.88rem;
+    font-weight: 600;
+    background: transparent;
+    border: none;
+    color: #778;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -2px;
+    transition: all 0.15s;
+  }
+  .tab-btn:hover { color: var(--pico-primary); }
+  .tab-btn.active {
+    color: var(--pico-primary);
+    border-bottom-color: var(--pico-primary);
+  }
+
+  /* 考察コンテンツ */
+  .tab-content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0.6rem 0.2rem;
+    font-size: 16px;
+    line-height: 1.8;
+    color: #dde;
+  }
+  .tab-content::-webkit-scrollbar { width: 6px; }
+  .tab-content::-webkit-scrollbar-track { background: transparent; }
+  .tab-content::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
+  .tab-content h1 { font-size: 1.3rem; margin: 1rem 0 0.5rem; color: #fff; }
+  .tab-content h2 { font-size: 1.15rem; margin: 1rem 0 0.4rem; color: #fff; }
+  .tab-content h3 { font-size: 1.05rem; margin: 0.8rem 0 0.3rem; color: #f0f0f0; }
+  .tab-content p { margin: 0.4rem 0; }
+  .tab-content ul, .tab-content ol { margin: 0.3rem 0; padding-left: 1.4rem; }
+  .tab-content li { margin: 0.25rem 0; }
+  .tab-content pre { font-size: 14px; overflow-x: auto; background: #1a2030; padding: 0.6rem; border-radius: 6px; }
+  .tab-content code { font-size: 14px; }
+  .tab-content strong { color: #fff; }
+
+  /* 生成ボタン */
+  .gen-btn {
+    padding: 0.4rem 1.2rem;
+    font-size: 0.88rem;
+    margin: 0;
+    white-space: nowrap;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .gen-btn .spinner { width: 0.85rem; height: 0.85rem; }
+  .htmx-indicator { display: none; }
+  .htmx-request .htmx-indicator { display: inline-block; }
+  .spinner {
+    display: inline-block;
+    width: 1rem; height: 1rem;
+    border: 2px solid transparent;
+    border-top-color: var(--pico-primary);
+    border-radius: 50%;
+    animation: spin 0.6s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* 経済指標バッジ */
+  .event-badge {
+    display: inline-block;
+    padding: 0.2rem 0.6rem;
+    border-radius: 4px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    margin: 0.1rem;
+  }
+  .event-today { background: #ef4444; color: #fff; animation: pulse 2s infinite; }
+  .event-upcoming { background: #f59e0b33; color: #f59e0b; }
+  .event-high { border-left: 3px solid #ef4444; }
+  .event-medium { border-left: 3px solid #f59e0b; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.6} }
+
+  /* 経済指標ストリップ */
+  .event-strip { display:flex; gap:0.3rem; padding:0.3rem 0; flex-wrap:wrap; flex-shrink:0; }
+
+  /* エントリー確認カード */
+  .entry-card { background:#1e2433; border-radius:8px; padding:0.85rem; margin-top:0.75rem; }
+  .entry-card label { font-size:0.9rem; margin-bottom:0.25rem; }
+  .entry-card input, .entry-card select { padding:0.4rem 0.6rem; font-size:0.9rem; margin-bottom:0.35rem; }
+
+  /* 考察テキスト編集 */
+  .editable-content {
+    white-space: pre-wrap;
+    min-height: 200px;
+    outline: none;
+    padding: 0.75rem;
+    border-radius: 6px;
+    background: #1a2030;
+    font-size: 16px;
+    line-height: 1.8;
+    color: #dde;
+    transition: background 0.2s;
+  }
+  .editable-content:focus {
+    background: #1e2538;
+    box-shadow: inset 0 0 0 1px var(--pico-primary);
+  }
+
+  @media (max-width: 1024px) {
+    .analysis-layout { grid-template-columns: 1fr; height: auto; }
+    .chart-panel { height: 50vh; }
+    html, body { overflow: auto; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="top-nav">
+  <a href="/">Backtest</a>
+  <a href="/bot">Dashboard</a>
+  <a href="/analysis" class="active">Analysis</a>
+  {% if today_events %}
+  <span class="event-badge event-today" style="margin-left:auto;">本日: {{ today_events[0].name }}</span>
+  {% endif %}
+</nav>
+
+<div class="analysis-layout">
+  <!-- 左60%: TradingView チャート -->
+  <div class="chart-panel">
+    <div id="tradingview-widget" style="width:100%;height:100%;"></div>
+  </div>
+
+  <!-- 右40%: 考察パネル -->
+  <div class="insight-panel">
+    <div class="controls-bar">
+      <select id="sel-symbol" onchange="updateChart()">
+        {% for key, val in symbols.items() %}
+        <option value="{{ key }}" data-tv="{{ val.tv }}">{{ key }}/USDT</option>
+        {% endfor %}
+      </select>
+      <select id="sel-timeframe" onchange="updateChart()">
+        {% for tf in timeframes %}
+        <option value="{{ tf.value }}">{{ tf.label }}</option>
+        {% endfor %}
+      </select>
+      <button class="gen-btn" id="btn-generate"
+              hx-post="/analysis/api/generate"
+              hx-target="#tab-body"
+              hx-indicator="#gen-loading"
+              hx-vals='js:{symbol: document.getElementById("sel-symbol").value, timeframe: document.getElementById("sel-timeframe").value, tab: document.getElementById("sel-tab").value}'>
+        考察を生成
+        <span id="gen-loading" class="htmx-indicator"><span class="spinner"></span></span>
+      </button>
+    </div>
+
+    {% if upcoming_events %}
+    <div class="event-strip">
+      {% for ev in upcoming_events[:5] %}
+      <span class="event-badge {{ 'event-today' if ev.days_until == 0 else 'event-upcoming' }} event-{{ ev.impact }}">
+        {% if ev.days_until == 0 %}本日{% elif ev.days_until == 1 %}明日{% else %}{{ ev.days_until }}日後{% endif %}
+        {{ ev.name[:12] }}
+      </span>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="technical" onclick="switchTab(this)">テクニカル</button>
+      <button class="tab-btn" data-tab="fundamental" onclick="switchTab(this)">ファンダ</button>
+      <button class="tab-btn" data-tab="economic" onclick="switchTab(this)">経済指標</button>
+      <button class="tab-btn" data-tab="entry" onclick="switchTab(this)">エントリー</button>
+    </div>
+    <input type="hidden" id="sel-tab" name="tab" value="technical">
+
+    <div class="tab-content" id="tab-body">
+      <p style="opacity:0.5; text-align:center; margin-top:3rem; font-size:16px;">
+        銘柄と時間足を選択して「考察を生成」を押してください
+      </p>
+    </div>
+  </div>
+</div>
+
+<script type="text/javascript" src="https://s3.tradingview.com/tv.js"></script>
+<script>
+let tvWidget = null;
+
+function createChart() {
+  const sym = document.getElementById('sel-symbol');
+  const tf = document.getElementById('sel-timeframe');
+  const tvSymbol = sym.options[sym.selectedIndex].dataset.tv;
+  const interval = tf.value;
+  document.getElementById('tradingview-widget').innerHTML = '';
+
+  tvWidget = new TradingView.widget({
+    container_id: "tradingview-widget",
+    autosize: true,
+    symbol: tvSymbol,
+    interval: interval,
+    timezone: "Asia/Tokyo",
+    theme: "dark",
+    style: "1",
+    locale: "ja",
+    toolbar_bg: "#131722",
+    enable_publishing: false,
+    hide_side_toolbar: false,
+    allow_symbol_change: true,
+    save_image: false,
+    studies: ["MAExp@tv-basicstudies", "RSI@tv-basicstudies", "MACD@tv-basicstudies"],
+    withdateranges: true,
+  });
+}
+
+function updateChart() { createChart(); }
+
+function switchTab(btn) {
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('sel-tab').value = btn.dataset.tab;
+}
+
+createChart();
+</script>
+</body>
+</html>

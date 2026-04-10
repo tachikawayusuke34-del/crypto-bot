@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block content %}
+<h3>Bot Dashboard</h3>
+<nav style="margin-bottom:1rem;">
+    <a href="/" role="button" class="outline" style="padding:0.3rem 0.8rem; font-size:0.85rem;">Backtest</a>
+    <a href="/bot" role="button" style="padding:0.3rem 0.8rem; font-size:0.85rem;">Dashboard</a>
+    <a href="/analysis" role="button" class="outline" style="padding:0.3rem 0.8rem; font-size:0.85rem;">Analysis</a>
+</nav>
+
+<div hx-get="/api/bot/status-html" hx-trigger="load, every 30s" hx-swap="innerHTML" id="dashboard">
+    <p style="opacity:0.5; text-align:center;">読み込み中...</p>
+</div>
+{% endblock %}

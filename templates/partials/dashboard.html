@@ -1,0 +1,139 @@
+<!-- Botステータス -->
+<div class="metric-grid" style="margin-bottom:1rem;">
+    <div class="metric-card">
+        <div class="value {{ 'positive' if status.scheduler_running else 'negative' }}">
+            {{ "稼働中" if status.scheduler_running else "停止" }}
+        </div>
+        <div class="label">Scheduler</div>
+    </div>
+    <div class="metric-card">
+        <div class="value">{{ status.last_check or "-" }}</div>
+        <div class="label">最終チェック</div>
+    </div>
+    <div class="metric-card">
+        <div class="value {{ 'positive' if status.today_pnl >= 0 else 'negative' }}">
+            {{ "%.2f"|format(status.today_pnl) }}%
+        </div>
+        <div class="label">本日損益</div>
+    </div>
+    <div class="metric-card">
+        <div class="value">{{ status.total_trades }}</div>
+        <div class="label">総取引数</div>
+    </div>
+</div>
+
+<!-- 現在のポジション -->
+<h5>現在のポジション</h5>
+{% if positions %}
+<table>
+    <thead>
+        <tr><th>通貨</th><th>方向</th><th>エントリー</th><th>TP</th><th>SL</th><th>現在価格</th><th>含み損益</th></tr>
+    </thead>
+    <tbody>
+        {% for p in positions %}
+        <tr>
+            <td>{{ p.symbol }}</td>
+            <td>{{ p.side | upper }}</td>
+            <td>{{ "%.2f"|format(p.entry) }}</td>
+            <td>{{ "%.2f"|format(p.tp) }}</td>
+            <td>{{ "%.2f"|format(p.sl) }}</td>
+            <td>{{ "%.2f"|format(p.current_price) if p.current_price else "-" }}</td>
+            <td class="{{ 'positive' if p.unrealized_pnl >= 0 else 'negative' }}">
+                {{ "%.2f"|format(p.unrealized_pnl) }}%
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p style="opacity:0.5;">ポジションなし</p>
+{% endif %}
+
+<!-- 直近の取引履歴 -->
+<h5 style="margin-top:1.5rem;">直近の取引履歴</h5>
+{% if trades %}
+<table>
+    <thead>
+        <tr><th>日時</th><th>通貨</th><th>方向</th><th>エントリー</th><th>決済</th><th>損益</th><th>理由</th></tr>
+    </thead>
+    <tbody>
+        {% for t in trades %}
+        <tr>
+            <td>{{ t.ts_str }}</td>
+            <td>{{ t.symbol }}</td>
+            <td>{{ t.side | upper }}</td>
+            <td>{{ "%.2f"|format(t.entry) }}</td>
+            <td>{{ "%.2f"|format(t.exit) }}</td>
+            <td class="{{ 'positive' if t.pnl_pct >= 0 else 'negative' }}">
+                {{ "%.2f"|format(t.pnl_pct) }}%
+            </td>
+            <td>{{ t.reason }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p style="opacity:0.5;">取引履歴なし</p>
+{% endif %}
+
+<!-- エージェントレポート -->
+<h5 style="margin-top:1.5rem;">エージェントレポート</h5>
+{% if report and report.overall != "NO_DATA" and report.metrics %}
+<div class="metric-grid">
+    <div class="metric-card">
+        <div class="value {{ 'positive' if report.pass_fail.win_rate else 'negative' }}">
+            {{ report.metrics.win_rate }}%
+        </div>
+        <div class="label">勝率 {{ "PASS" if report.pass_fail.win_rate else "FAIL" }}</div>
+    </div>
+    <div class="metric-card">
+        <div class="value {{ 'positive' if report.pass_fail.profit_factor else 'negative' }}">
+            {{ report.metrics.profit_factor }}
+        </div>
+        <div class="label">PF {{ "PASS" if report.pass_fail.profit_factor else "FAIL" }}</div>
+    </div>
+    <div class="metric-card">
+        <div class="value {{ 'positive' if report.pass_fail.max_drawdown_pct else 'negative' }}">
+            {{ report.metrics.max_drawdown_pct }}%
+        </div>
+        <div class="label">最大DD {{ "PASS" if report.pass_fail.max_drawdown_pct else "FAIL" }}</div>
+    </div>
+    <div class="metric-card">
+        <div class="value {{ 'positive' if report.pass_fail.sharpe_ratio else 'negative' }}">
+            {{ report.metrics.sharpe_ratio }}
+        </div>
+        <div class="label">SR {{ "PASS" if report.pass_fail.sharpe_ratio else "FAIL" }}</div>
+    </div>
+    <div class="metric-card">
+        <div class="value {{ 'positive' if report.pass_fail.min_sample else 'negative' }}">
+            {{ report.metrics.total_trades }}
+        </div>
+        <div class="label">サンプル {{ "PASS" if report.pass_fail.min_sample else "FAIL" }}</div>
+    </div>
+    <div class="metric-card">
+        <div class="value {{ 'positive' if report.overall == 'PASS' else 'negative' }}">
+            {{ report.overall }}
+        </div>
+        <div class="label">総合判定</div>
+    </div>
+</div>
+<p style="opacity:0.5; font-size:0.8rem; margin-top:0.5rem;">
+    生成: {{ report.generated_at[:19] }}
+</p>
+{% else %}
+<p style="opacity:0.5;">レポート未生成（/api/agent/run を実行してください）</p>
+{% endif %}
+
+<!-- エージェント実行ボタン -->
+<div style="margin-top:1.5rem;">
+    <button hx-post="/api/agent/run"
+            hx-target="#agent-result"
+            hx-indicator="#agent-loading"
+            hx-swap="innerHTML"
+            class="outline"
+            style="font-size:0.85rem;">
+        エージェント実行
+        <span id="agent-loading" class="htmx-indicator"><span class="spinner"></span></span>
+    </button>
+    <div id="agent-result" style="margin-top:0.5rem; font-size:0.85rem;"></div>
+</div>
