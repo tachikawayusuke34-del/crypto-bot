@@ -26,27 +26,55 @@ CACHE_FILE = CACHE_DIR / "ff_calendar_cache.json"
 CACHE_TTL = 3600  # 1時間キャッシュ
 
 # ハードコードのスケジュール（フォールバック用）
+# ※ ForexFactory APIが取得できない場合に使用
 ECONOMIC_EVENTS = [
+    # --- 4月（発表済み） ---
     {"date": "2026-04-04", "name": "NFP (非農業部門雇用者数)", "category": "employment",
-     "impact": "high", "description": "雇用統計は最重要指標。予想との乖離でBTCが大きく動く。"},
+     "impact": "high", "description": "4月雇用統計。予想との乖離でBTCが大きく動く。"},
     {"date": "2026-04-10", "name": "CPI (消費者物価指数)", "category": "inflation",
-     "impact": "high", "description": "インフレ指標。高ければ利上げ懸念→リスクオフ。"},
+     "impact": "high", "description": "4月CPI。インフレ指標。"},
     {"date": "2026-04-11", "name": "PPI (生産者物価指数)", "category": "inflation",
      "impact": "medium", "description": "CPIの先行指標。企業コスト上昇はインフレ圧力。"},
+    # --- 4月（今後） ---
+    {"date": "2026-04-15", "name": "NY連銀製造業景気指数", "category": "manufacturing",
+     "impact": "medium", "description": "NY地区の製造業景況感。"},
     {"date": "2026-04-16", "name": "小売売上高", "category": "consumption",
-     "impact": "medium", "description": "消費動向。強ければドル高→暗号資産に下落圧力。"},
-    {"date": "2026-04-29", "name": "GDP速報値 (Q1)", "category": "growth",
+     "impact": "high", "description": "消費動向。強ければドル高→暗号資産に下落圧力。"},
+    {"date": "2026-04-17", "name": "住宅着工件数", "category": "housing",
+     "impact": "medium", "description": "住宅市場の先行指標。"},
+    {"date": "2026-04-17", "name": "新規失業保険申請件数", "category": "employment",
+     "impact": "medium", "description": "毎週発表。雇用市場の健全性を示す。"},
+    {"date": "2026-04-23", "name": "PMI速報値 (製造業/サービス業)", "category": "manufacturing",
+     "impact": "high", "description": "景気の先行指標。50を下回ると景気後退懸念。"},
+    {"date": "2026-04-24", "name": "新築住宅販売件数", "category": "housing",
+     "impact": "medium", "description": "住宅需要の指標。"},
+    {"date": "2026-04-25", "name": "ミシガン大学消費者信頼感指数", "category": "sentiment",
+     "impact": "medium", "description": "消費者心理の指標。"},
+    {"date": "2026-04-29", "name": "JOLTS求人件数", "category": "employment",
+     "impact": "medium", "description": "労働市場の需給バランス。"},
+    {"date": "2026-04-30", "name": "GDP速報値 (Q1)", "category": "growth",
      "impact": "high", "description": "経済成長率。予想下振れならリセッション懸念。"},
-    {"date": "2026-04-29", "name": "FOMC議事録公開", "category": "monetary",
-     "impact": "high", "description": "金融政策の方向性。ハト派ならリスクオン。"},
-    {"date": "2026-05-01", "name": "NFP (非農業部門雇用者数)", "category": "employment",
+    {"date": "2026-04-30", "name": "コアPCE物価指数", "category": "inflation",
+     "impact": "high", "description": "FRB最重視のインフレ指標。"},
+    # --- 5月 ---
+    {"date": "2026-05-01", "name": "ISM製造業PMI", "category": "manufacturing",
+     "impact": "high", "description": "製造業の景況感。50割れは景気後退シグナル。"},
+    {"date": "2026-05-02", "name": "NFP (非農業部門雇用者数)", "category": "employment",
      "impact": "high", "description": "5月雇用統計。"},
-    {"date": "2026-05-06", "name": "FOMC金利決定", "category": "monetary",
+    {"date": "2026-05-05", "name": "ISMサービス業PMI", "category": "services",
+     "impact": "high", "description": "サービス業の景況感。"},
+    {"date": "2026-05-07", "name": "FOMC金利決定", "category": "monetary",
      "impact": "high", "description": "政策金利発表。据え置き/利下げ/利上げで市場急変。"},
     {"date": "2026-05-13", "name": "CPI (消費者物価指数)", "category": "inflation",
      "impact": "high", "description": "5月CPI。"},
     {"date": "2026-05-15", "name": "小売売上高", "category": "consumption",
-     "impact": "medium", "description": "5月小売。"},
+     "impact": "high", "description": "5月小売。"},
+    {"date": "2026-05-20", "name": "FOMC議事録公開", "category": "monetary",
+     "impact": "high", "description": "金融政策の方向性。ハト派ならリスクオン。"},
+    {"date": "2026-05-28", "name": "消費者信頼感指数 (CB)", "category": "sentiment",
+     "impact": "medium", "description": "コンファレンスボードの消費者信頼感。"},
+    {"date": "2026-05-29", "name": "GDP改定値 (Q1)", "category": "growth",
+     "impact": "medium", "description": "Q1 GDP改定値。速報値との乖離に注意。"},
 ]
 
 # 主要指標のキーワード（ForexFactory表記照合用）
@@ -180,26 +208,43 @@ def _judge_surprise(actual: str, forecast: str) -> str:
         return ""
 
 
+def _parse_event_date(event: dict) -> date | None:
+    """イベントの日付文字列をdate型に変換"""
+    date_str = event.get("date", "")
+    if not date_str:
+        return None
+    try:
+        return date.fromisoformat(date_str[:10])
+    except (ValueError, TypeError):
+        return None
+
+
 def get_recent_results(days_back: int = 14) -> list[dict]:
     """直近の発表済み指標結果を取得"""
     events = fetch_ff_calendar()
-    # 結果が出ている指標のみ
     results = [e for e in events if e.get("has_result")]
     return results
 
 
 def get_upcoming_events(days_ahead: int = 14) -> list[dict]:
-    """今日から指定日数以内のイベントを返す（ライブ + ハードコード併用）"""
+    """今日から指定日数以内の未発表イベントを返す（ライブ + ハードコード併用）"""
     today = date.today()
 
-    # ライブデータ取得
+    # ライブデータ取得 + 日付フィルタ
     live_events = fetch_ff_calendar()
-    live_upcoming = [e for e in live_events if not e.get("has_result")]
+    live_upcoming = []
+    for ev in live_events:
+        if ev.get("has_result"):
+            continue
+        ev_date = _parse_event_date(ev)
+        if ev_date is None:
+            continue
+        delta = (ev_date - today).days
+        if 0 <= delta <= days_ahead:
+            live_upcoming.append({**ev, "days_until": delta})
 
     if live_upcoming:
-        for ev in live_upcoming:
-            ev["days_until"] = 0
-        return live_upcoming
+        return sorted(live_upcoming, key=lambda x: x.get("date", ""))
 
     # フォールバック: ハードコードデータ
     upcoming = []
@@ -219,12 +264,16 @@ def get_today_events() -> list[dict]:
 
     # ライブデータから今日の指標を抽出
     live_events = fetch_ff_calendar()
-    today_live = [e for e in live_events if e.get("date", "").startswith(today_str)]
+    today_live = [e for e in live_events if e.get("date", "")[:10] == today_str]
     if today_live:
         return today_live
 
-    # フォールバック
-    return [ev for ev in ECONOMIC_EVENTS if ev["date"] == today_str]
+    # フォールバック: ハードコードデータ
+    return [
+        {**ev, "actual": "", "forecast": "", "previous": "",
+         "surprise": "", "has_result": False, "days_until": 0}
+        for ev in ECONOMIC_EVENTS if ev["date"] == today_str
+    ]
 
 
 def format_results_for_prompt(results: list[dict]) -> str:
