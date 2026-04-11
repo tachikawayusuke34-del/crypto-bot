@@ -8,6 +8,8 @@ SYMBOLS = {
     "BTC": "BTCUSDT",
     "ETH": "ETHUSDT",
     "DOGE": "DOGEUSDT",
+    "XRP": "XRPUSDT",
+    "XAU": "XAUUSDT",
 }
 
 GRANULARITY_MAP = {

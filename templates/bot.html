@@ -1,13 +1,227 @@
-{% extends "base.html" %}
-{% block content %}
-<h3>Bot Dashboard</h3>
-<nav style="margin-bottom:1rem;">
-    <a href="/" role="button" class="outline" style="padding:0.3rem 0.8rem; font-size:0.85rem;">Backtest</a>
-    <a href="/bot" role="button" style="padding:0.3rem 0.8rem; font-size:0.85rem;">Dashboard</a>
-    <a href="/analysis" role="button" class="outline" style="padding:0.3rem 0.8rem; font-size:0.85rem;">Analysis</a>
+<!DOCTYPE html>
+<html lang="ja" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bot Dashboard - Crypto Bot</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
+<script src="https://unpkg.com/htmx.org@2.0.4"></script>
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  :root { --pico-font-size: 14px; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #0e1117; color: #e0e0e0; }
+
+  .top-nav {
+    display: flex; align-items: center; gap: 0.5rem;
+    padding: 0.4rem 0.75rem; background: #131722; border-bottom: 1px solid #1e2433;
+  }
+  .top-nav a {
+    padding: 0.25rem 0.7rem; font-size: 0.82rem; border-radius: 6px;
+    text-decoration: none; color: #aab; border: 1px solid #333; transition: all 0.15s;
+  }
+  .top-nav a:hover { color: #fff; border-color: #555; }
+  .top-nav a.active { background: var(--pico-primary); color: #fff; border-color: var(--pico-primary); }
+
+  .dashboard-container { max-width: 1200px; margin: 0 auto; padding: 0.75rem; }
+
+  .metric-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem;
+  }
+  .metric-card {
+    background: #1e2433; border-radius: 8px; padding: 0.75rem; text-align: center;
+  }
+  .metric-card .value { font-size: 1.2rem; font-weight: bold; }
+  .metric-card .label { font-size: 0.75rem; opacity: 0.7; }
+  .positive { color: #22c55e; }
+  .negative { color: #ef4444; }
+  table { font-size: 0.82rem; }
+  .htmx-indicator { display: none; }
+  .htmx-request .htmx-indicator { display: inline-block; }
+  .spinner {
+    display: inline-block; width: 1rem; height: 1rem;
+    border: 2px solid transparent; border-top-color: var(--pico-primary);
+    border-radius: 50%; animation: spin 0.6s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* チャートセクション */
+  .charts-section { margin-top: 1.5rem; }
+  .chart-tabs {
+    display: flex; gap: 2px; border-bottom: 2px solid #2a3040; margin-bottom: 0;
+  }
+  .chart-tab {
+    padding: 0.5rem 1.2rem; font-size: 0.88rem; font-weight: 600;
+    background: transparent; border: none; color: #778; cursor: pointer;
+    border-bottom: 2px solid transparent; margin-bottom: -2px; transition: all 0.15s;
+  }
+  .chart-tab:hover { color: var(--pico-primary); }
+  .chart-tab.active { color: var(--pico-primary); border-bottom-color: var(--pico-primary); }
+  .chart-container {
+    width: 100%; height: 450px; background: #131722; border-radius: 0 0 8px 8px; overflow: hidden;
+  }
+  .chart-controls {
+    display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0.6rem;
+    background: #131722; border-radius: 8px 8px 0 0; border-bottom: 1px solid #1e2433;
+  }
+  .chart-controls select, .chart-controls button {
+    padding: 0.3rem 0.6rem; font-size: 0.8rem; background: #1e2433;
+    border: 1px solid #2a3040; color: #e0e0e0; border-radius: 4px; cursor: pointer;
+    margin: 0;
+  }
+  .chart-controls button:hover { border-color: var(--pico-primary); color: var(--pico-primary); }
+  .chart-legend {
+    display: flex; gap: 1rem; padding: 0.3rem 0.6rem; font-size: 0.72rem; color: #778;
+    background: #131722;
+  }
+  .legend-item { display: flex; align-items: center; gap: 0.3rem; }
+  .legend-dot { width: 8px; height: 8px; border-radius: 50%; }
+</style>
+</head>
+<body>
+
+<nav class="top-nav">
+  <a href="/">Backtest</a>
+  <a href="/bot" class="active">Dashboard</a>
+  <a href="/analysis">Analysis</a>
 </nav>
 
-<div hx-get="/api/bot/status-html" hx-trigger="load, every 30s" hx-swap="innerHTML" id="dashboard">
-    <p style="opacity:0.5; text-align:center;">読み込み中...</p>
+<div class="dashboard-container">
+  <!-- HTMX自動更新のダッシュボード部分 -->
+  <div hx-get="/api/bot/status-html" hx-trigger="load, every 30s" hx-swap="innerHTML" id="dashboard">
+    <p style="opacity:0.5; text-align:center; margin-top:2rem;">読み込み中...</p>
+  </div>
+
+  <!-- チャートセクション -->
+  <div class="charts-section">
+    <h5 style="margin-bottom:0.5rem;">チャート</h5>
+    <div class="chart-controls">
+      <div class="chart-tabs" id="chart-tabs">
+        <button class="chart-tab active" data-symbol="BTC" onclick="switchChart(this)">BTC/USDT</button>
+        <button class="chart-tab" data-symbol="DOGE" onclick="switchChart(this)">DOGE/USDT</button>
+        <button class="chart-tab" data-symbol="ETH" onclick="switchChart(this)">ETH/USDT</button>
+        <button class="chart-tab" data-symbol="XRP" onclick="switchChart(this)">XRP/USDT</button>
+        <button class="chart-tab" data-symbol="XAU" onclick="switchChart(this)">XAU/USD</button>
+      </div>
+      <select id="chart-days" onchange="loadChart()" style="margin-left:auto;">
+        <option value="3">3日</option>
+        <option value="7" selected>7日</option>
+        <option value="14">14日</option>
+        <option value="30">30日</option>
+      </select>
+    </div>
+    <div class="chart-legend">
+      <span class="legend-item"><span class="legend-dot" style="background:#3b82f6;"></span>ピンバー Entry</span>
+      <span class="legend-item"><span class="legend-dot" style="background:#a855f7;"></span>AI判断 Entry</span>
+      <span class="legend-item"><span class="legend-dot" style="background:#22c55e;"></span>TP (利確)</span>
+      <span class="legend-item"><span class="legend-dot" style="background:#ef4444;"></span>SL (損切)</span>
+      <span class="legend-item"><span style="display:inline-block;width:16px;border-top:2px dashed #22c55e;"></span>TP線</span>
+      <span class="legend-item"><span style="display:inline-block;width:16px;border-top:2px dashed #ef4444;"></span>SL線</span>
+    </div>
+    <div class="chart-container" id="chart-container"></div>
+  </div>
 </div>
-{% endblock %}
+
+<script>
+let chart = null;
+let candleSeries = null;
+let currentSymbol = 'BTC';
+let priceLines = [];
+
+function switchChart(btn) {
+  document.querySelectorAll('.chart-tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  currentSymbol = btn.dataset.symbol;
+  loadChart();
+}
+
+function loadChart() {
+  const days = document.getElementById('chart-days').value;
+  const container = document.getElementById('chart-container');
+
+  fetch(`/api/bot/chart/${currentSymbol}?days=${days}`)
+    .then(r => r.json())
+    .then(data => renderChart(data, container))
+    .catch(err => {
+      container.innerHTML = `<p style="color:#ef4444;text-align:center;padding-top:3rem;">チャート読込エラー: ${err.message}</p>`;
+    });
+}
+
+function renderChart(data, container) {
+  // 既存チャートをクリア
+  container.innerHTML = '';
+  priceLines = [];
+
+  if (!data.candles || data.candles.length === 0) {
+    container.innerHTML = '<p style="color:#778;text-align:center;padding-top:3rem;">ローソク足データなし</p>';
+    return;
+  }
+
+  chart = LightweightCharts.createChart(container, {
+    width: container.clientWidth,
+    height: container.clientHeight,
+    layout: {
+      background: { color: '#131722' },
+      textColor: '#9B9EA3',
+    },
+    grid: {
+      vertLines: { color: '#1e2433' },
+      horzLines: { color: '#1e2433' },
+    },
+    crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+    rightPriceScale: { borderColor: '#2a3040' },
+    timeScale: {
+      borderColor: '#2a3040',
+      timeVisible: true,
+      secondsVisible: false,
+    },
+  });
+
+  candleSeries = chart.addCandlestickSeries({
+    upColor: '#22c55e',
+    downColor: '#ef4444',
+    borderDownColor: '#ef4444',
+    borderUpColor: '#22c55e',
+    wickDownColor: '#ef4444',
+    wickUpColor: '#22c55e',
+  });
+
+  candleSeries.setData(data.candles);
+
+  // マーカー設置
+  if (data.markers && data.markers.length > 0) {
+    candleSeries.setMarkers(data.markers);
+  }
+
+  // TP/SL/Entryの水平線
+  if (data.lines && data.lines.length > 0) {
+    for (const line of data.lines) {
+      const pl = candleSeries.createPriceLine({
+        price: line.price,
+        color: line.color,
+        lineWidth: 1,
+        lineStyle: line.style, // 0=Solid, 2=Dashed
+        axisLabelVisible: true,
+        title: line.label,
+      });
+      priceLines.push(pl);
+    }
+  }
+
+  // ウィンドウリサイズ対応
+  const ro = new ResizeObserver(() => {
+    chart.applyOptions({ width: container.clientWidth });
+  });
+  ro.observe(container);
+
+  chart.timeScale().fitContent();
+}
+
+// 初回ロード
+loadChart();
+
+// 60秒ごとにチャート更新
+setInterval(() => loadChart(), 60000);
+</script>
+</body>
+</html>

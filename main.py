@@ -22,7 +22,7 @@ from strategies.ema_pinbar import EMA10PinBarStrategy
 from backtest.engine import run_backtest
 from bot.webhook import router as webhook_router
 from bot.orchestrator import run_orchestrator, REPORT_FILE
-from bot.demo_trader import get_current_price
+from bot.demo_trader import get_current_price, get_fund_status, DEFAULT_LEVERAGE, MAX_RISK_PER_TRADE
 from analysis import router as analysis_router
 
 # Strategy registry
@@ -52,10 +52,25 @@ logging.basicConfig(
 )
 
 
+async def _limit_order_checker():
+    """バックグラウンドで30秒ごとに指値注文の約定をチェック"""
+    import asyncio
+    from analysis.limit_orders import check_and_fill_orders
+    while True:
+        await asyncio.sleep(30)
+        try:
+            await asyncio.get_event_loop().run_in_executor(None, check_and_fill_orders)
+        except Exception as e:
+            logging.getLogger("analysis").debug(f"約定チェックエラー: {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    import asyncio
+    task = asyncio.create_task(_limit_order_checker())
     yield
+    task.cancel()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -118,6 +133,104 @@ async def bot_dashboard(request: Request):
     return templates.TemplateResponse("bot.html", {"request": request})
 
 
+@app.get("/api/bot/chart/{symbol}")
+async def bot_chart_data(symbol: str, days: int = 7):
+    """ダッシュボード用チャートデータ（OHLCV + トレードマーカー）を返す。"""
+    import csv as _csv
+
+    end_ts = int(time.time() * 1000)
+    start_ts = end_ts - days * 24 * 60 * 60 * 1000
+
+    # ローソク足取得
+    candles_raw = await fetch_ohlcv(symbol, "30m", start_ts, end_ts)
+    candles = []
+    if candles_raw:
+        for c in candles_raw:
+            candles.append({
+                "time": int(c["ts"]) // 1000,
+                "open": c["open"],
+                "high": c["high"],
+                "low": c["low"],
+                "close": c["close"],
+            })
+
+    # トレード履歴からマーカー生成
+    markers = []
+    trades_file = _data_dir / "trades.csv"
+    try:
+        with open(trades_file, "r") as f:
+            for row in _csv.DictReader(f):
+                if row.get("symbol", "") != symbol:
+                    continue
+                ts = int(row["timestamp"])
+                # 期間外はスキップ
+                if ts * 1000 < start_ts:
+                    continue
+                side = row.get("side", "")
+                reason = row.get("reason", "")
+                strategy = row.get("strategy", "")
+                pnl = float(row.get("pnl_pct", 0))
+                entry_price = float(row.get("entry", 0))
+                exit_price = float(row.get("exit", 0))
+                label = f"{'P' if strategy == 'pinbar' else 'AI'}"
+
+                # エントリーマーカー（opened_atは不明なので、entryの近い足で推定）
+                # 決済マーカー
+                if "TP" in reason:
+                    markers.append({
+                        "time": ts,
+                        "position": "aboveBar" if side == "long" else "belowBar",
+                        "color": "#22c55e",
+                        "shape": "arrowDown" if side == "long" else "arrowUp",
+                        "text": f"{label} TP {pnl:+.1f}%",
+                    })
+                elif "SL" in reason:
+                    markers.append({
+                        "time": ts,
+                        "position": "aboveBar" if side == "long" else "belowBar",
+                        "color": "#ef4444",
+                        "shape": "arrowDown" if side == "long" else "arrowUp",
+                        "text": f"{label} SL {pnl:+.1f}%",
+                    })
+    except FileNotFoundError:
+        pass
+
+    # 現在のポジション（エントリーマーカー + ラインデータ）
+    positions_file = _data_dir / "positions.json"
+    lines = []
+    try:
+        raw = json.loads(positions_file.read_text(encoding="utf-8"))
+        for key, pos in raw.items():
+            if pos is None:
+                continue
+            pos_symbol = pos.get("symbol", key.split("_")[0])
+            if pos_symbol != symbol:
+                continue
+            strategy = pos.get("strategy", "pinbar")
+            label = "P" if strategy == "pinbar" else "AI"
+            opened_at = pos.get("opened_at", 0)
+
+            # エントリーマーカー
+            markers.append({
+                "time": opened_at,
+                "position": "belowBar" if pos["side"] == "long" else "aboveBar",
+                "color": "#3b82f6" if strategy == "pinbar" else "#a855f7",
+                "shape": "arrowUp" if pos["side"] == "long" else "arrowDown",
+                "text": f"{label} {'L' if pos['side'] == 'long' else 'S'} ENTRY",
+            })
+
+            # TP/SL/Entryの水平線
+            lines.append({"price": pos["entry"], "color": "#3b82f6" if strategy == "pinbar" else "#a855f7", "label": f"{label} Entry", "style": 0})
+            lines.append({"price": pos["tp"], "color": "#22c55e", "label": f"{label} TP", "style": 2})
+            lines.append({"price": pos["sl"], "color": "#ef4444", "label": f"{label} SL", "style": 2})
+    except (FileNotFoundError, json.JSONDecodeError):
+        pass
+
+    markers.sort(key=lambda x: x["time"])
+
+    return {"candles": candles, "markers": markers, "lines": lines}
+
+
 @app.get("/api/bot/status")
 async def bot_status_json():
     """positions / trades / status をまとめて返す JSON API。"""
@@ -137,20 +250,29 @@ async def bot_status_html(request: Request):
 async def _gather_dashboard_data() -> dict:
     import csv, subprocess
 
+    # --- fund.json ---
+    fund = get_fund_status()
+
     # --- positions.json ---
     positions_file = _data_dir / "positions.json"
     positions = []
     try:
         raw = json.loads(positions_file.read_text(encoding="utf-8"))
-        for symbol, pos in raw.items():
+        for key, pos in raw.items():
             if pos is None:
                 continue
+            symbol = pos.get("symbol", key.split("_")[0])
+            strategy = pos.get("strategy", "pinbar")
+            leverage = pos.get("leverage", DEFAULT_LEVERAGE)
             price = await get_current_price(symbol)
             entry = pos["entry"]
             if pos["side"] == "long":
                 upnl = (price - entry) / entry * 100 if price else 0
             else:
                 upnl = (entry - price) / entry * 100 if price else 0
+            # USDT換算の含み損益
+            position_size = fund["balance"] * MAX_RISK_PER_TRADE * leverage
+            upnl_usdt = round(position_size * (upnl / 100), 2)
             positions.append({
                 "symbol": symbol,
                 "side": pos["side"],
@@ -159,6 +281,9 @@ async def _gather_dashboard_data() -> dict:
                 "sl": pos["sl"],
                 "current_price": price or 0,
                 "unrealized_pnl": round(upnl, 2),
+                "unrealized_pnl_usdt": upnl_usdt,
+                "strategy": strategy,
+                "leverage": leverage,
             })
     except (FileNotFoundError, json.JSONDecodeError):
         pass
@@ -179,7 +304,9 @@ async def _gather_dashboard_data() -> dict:
                     "entry": float(row["entry"]),
                     "exit": float(row["exit"]),
                     "pnl_pct": float(row["pnl_pct"]),
+                    "pnl_usdt": float(row.get("pnl_usdt", 0)),
                     "reason": row["reason"],
+                    "strategy": row.get("strategy", ""),
                 })
             except (ValueError, KeyError):
                 continue
@@ -244,6 +371,7 @@ async def _gather_dashboard_data() -> dict:
         "positions": positions,
         "trades": trades,
         "report": report,
+        "fund": fund,
         "status": {
             "scheduler_running": scheduler_running,
             "last_check": last_check,

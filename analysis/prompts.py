@@ -73,7 +73,7 @@ Bloomberg / Reuters / CNBC / CNN / Financial Times / CoinDesk / Cointelegraph / 
 
 
 def economic_prompt(symbol: str, upcoming_events: str, today_events: str,
-                    price_data: dict | None = None) -> str:
+                    price_data: dict | None = None, recent_results: str = "") -> str:
     today_section = ""
     if today_events:
         today_section = f"""
@@ -101,21 +101,36 @@ def economic_prompt(symbol: str, upcoming_events: str, today_events: str,
 
 上記の現在価格を基準に、各指標発表後の具体的な価格シナリオ（上昇/下落ターゲット）を提示してください。
 """
+    results_section = ""
+    if recent_results and recent_results != "(直近の発表結果データなし)":
+        results_section = f"""
+## 直近の発表済み指標結果（実績データ）
+{recent_results}
+
+上記の発表結果をもとに以下を分析してください:
+- 各指標の結果が予想に対して上振れ/下振れ/一致だったか
+- これらの結果から読み取れる **米国経済の現状**（景気過熱/減速/安定 等）
+- その経済状況が **暗号資産市場に与える影響**（利上げ/利下げ期待の変化、リスクオン/オフの転換 等）
+"""
+
     return f"""\
 ## タスク
-今後の米国経済指標が{symbol}USDTに与える影響を分析してください。
+米国経済指標の発表結果と今後の予定を踏まえ、{symbol}USDTへの影響を総合分析してください。
 {price_section}
+{results_section}
 ## 今後の発表予定
 {upcoming_events}
 {today_section}
 ## 分析内容
-1. 各指標の市場コンセンサスと前回値（わかる範囲で）
-2. {symbol}への影響経路（例: CPI上振れ→利上げ期待→ドル高→BTC下落）
-3. 指標発表前後のポジション戦略（発表前にポジション縮小すべきか等）
-4. 最も注目すべき指標とその理由
+1. **直近の指標結果の総括** — 発表済み指標から見える米経済の全体像（インフレ動向・雇用・消費・成長）
+2. **米経済の現状判断** — 景気サイクルのどの局面か（拡大/ピーク/減速/底打ち）
+3. **FRBの政策見通し** — 利上げ/据え置き/利下げの確率と時期
+4. **暗号資産への影響** — 上記を踏まえた{symbol}への具体的な影響経路
+5. **今後の注目指標** — 各指標の市場コンセンサスと{symbol}への影響シナリオ
+6. **指標発表前後のポジション戦略** — 発表前にポジション縮小すべきか等
 
 ## 出力形式
-指標ごとに見出し付きで分析。最後に「週間戦略メモ」として要点を3行で。
+各項目を見出し付きで分析。最後に「週間戦略メモ」として要点を3行で。
 """
 
 

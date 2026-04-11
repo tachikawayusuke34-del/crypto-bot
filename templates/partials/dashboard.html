@@ -1,3 +1,47 @@
+<!-- デモ資金ステータス -->
+{% if fund %}
+<div style="background:#131722; border-radius:10px; padding:0.8rem; margin-bottom:1rem; border:1px solid #1e2433;">
+  <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.4rem;">
+    <span style="font-size:0.85rem; color:#aab;">デモ資金</span>
+    <span style="font-size:0.75rem; color:#667;">初期: {{ "{:,.0f}".format(fund.initial_capital) }} USDT</span>
+  </div>
+  <div style="font-size:1.6rem; font-weight:700; color:#fff; margin-bottom:0.3rem;">
+    {{ "{:,.2f}".format(fund.balance) }}
+    <span style="font-size:0.85rem; color:#aab;">USDT</span>
+  </div>
+  {% if fund.low_balance_warning %}
+  <div style="background:#ef444430; color:#ef4444; padding:0.3rem 0.5rem; border-radius:4px; font-size:0.78rem; margin-bottom:0.4rem; font-weight:600;">
+    残高警告: 5,000 USDT を下回っています
+  </div>
+  {% endif %}
+  <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:0.4rem; font-size:0.78rem;">
+    <div style="text-align:center;">
+      <div style="color:{{ '#22c55e' if fund.total_pnl >= 0 else '#ef4444' }}; font-weight:700; font-size:0.95rem;">
+        {{ "{:+,.2f}".format(fund.total_pnl) }}
+      </div>
+      <div style="color:#667;">累計損益</div>
+    </div>
+    <div style="text-align:center;">
+      <div style="color:{{ '#22c55e' if fund.total_return_pct >= 0 else '#ef4444' }}; font-weight:700; font-size:0.95rem;">
+        {{ "{:+.2f}".format(fund.total_return_pct) }}%
+      </div>
+      <div style="color:#667;">リターン</div>
+    </div>
+    <div style="text-align:center;">
+      <div style="color:#f59e0b; font-weight:700; font-size:0.95rem;">{{ "{:.1f}".format(fund.margin_rate) }}%</div>
+      <div style="color:#667;">証拠金使用率</div>
+    </div>
+    <div style="text-align:center;">
+      <div style="color:#fff; font-weight:700; font-size:0.95rem;">
+        {{ fund.wins }}/{{ fund.total_trades }}
+        {% if fund.win_rate > 0 %}<span style="font-size:0.72rem; color:#aab;">({{ fund.win_rate }}%)</span>{% endif %}
+      </div>
+      <div style="color:#667;">勝率</div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
 <!-- Botステータス -->
 <div class="metric-grid" style="margin-bottom:1rem;">
     <div class="metric-card">
@@ -25,26 +69,46 @@
 <!-- 現在のポジション -->
 <h5>現在のポジション</h5>
 {% if positions %}
-<table>
-    <thead>
-        <tr><th>通貨</th><th>方向</th><th>エントリー</th><th>TP</th><th>SL</th><th>現在価格</th><th>含み損益</th></tr>
-    </thead>
-    <tbody>
-        {% for p in positions %}
-        <tr>
-            <td>{{ p.symbol }}</td>
-            <td>{{ p.side | upper }}</td>
-            <td>{{ "%.2f"|format(p.entry) }}</td>
-            <td>{{ "%.2f"|format(p.tp) }}</td>
-            <td>{{ "%.2f"|format(p.sl) }}</td>
-            <td>{{ "%.2f"|format(p.current_price) if p.current_price else "-" }}</td>
-            <td class="{{ 'positive' if p.unrealized_pnl >= 0 else 'negative' }}">
-                {{ "%.2f"|format(p.unrealized_pnl) }}%
-            </td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
+<div style="display:flex; flex-direction:column; gap:0.5rem;">
+  {% for p in positions %}
+  <div style="background:#1e2433; border-radius:8px; padding:0.65rem; border-left:3px solid {{ '#22c55e' if p.side == 'long' else '#ef4444' }};">
+    <div style="display:flex; align-items:center; gap:0.4rem; margin-bottom:0.3rem;">
+      <span style="font-weight:700; font-size:0.85rem; color:{{ '#22c55e' if p.side == 'long' else '#ef4444' }};">
+        {{ p.side | upper }}
+      </span>
+      <span style="font-weight:600; font-size:0.85rem; color:#fff;">{{ p.symbol }}/USDT</span>
+      <span style="font-size:0.72rem; padding:0.1rem 0.4rem; border-radius:3px;
+        background:{{ '#3b82f620' if p.strategy == 'pinbar' else '#a855f720' }};
+        color:{{ '#3b82f6' if p.strategy == 'pinbar' else '#a855f7' }};">
+        {{ 'ピンバー' if p.strategy == 'pinbar' else 'AI判断' }}
+      </span>
+      <span style="font-size:0.72rem; color:#667; margin-left:auto;">{{ p.leverage }}x</span>
+    </div>
+    <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:0.2rem; font-size:0.78rem; color:#aab;">
+      <div>Entry <span style="color:#fff;">{{ "%.2f"|format(p.entry) }}</span></div>
+      <div>TP <span style="color:#22c55e;">{{ "%.2f"|format(p.tp) }}</span></div>
+      <div>SL <span style="color:#ef4444;">{{ "%.2f"|format(p.sl) }}</span></div>
+      <div>現在 <span style="color:#fff;">{{ "%.2f"|format(p.current_price) if p.current_price else "-" }}</span></div>
+    </div>
+    <div style="display:flex; align-items:center; gap:0.5rem; margin-top:0.3rem;">
+      <div style="flex:1; background:#131722; border-radius:4px; height:6px; overflow:hidden;">
+        {% set pnl_width = [[(p.unrealized_pnl + 5) / 10 * 100, 0] | max, 100] | min %}
+        <div style="height:100%; width:{{ pnl_width }}%;
+          background:{{ '#22c55e' if p.unrealized_pnl >= 0 else '#ef4444' }};
+          border-radius:4px;"></div>
+      </div>
+      <span style="font-weight:700; font-size:0.88rem; color:{{ '#22c55e' if p.unrealized_pnl >= 0 else '#ef4444' }};">
+        {{ "{:+.2f}".format(p.unrealized_pnl) }}%
+      </span>
+      {% if p.unrealized_pnl_usdt is defined %}
+      <span style="font-size:0.75rem; color:{{ '#22c55e' if p.unrealized_pnl_usdt >= 0 else '#ef4444' }};">
+        ({{ "{:+.2f}".format(p.unrealized_pnl_usdt) }} USDT)
+      </span>
+      {% endif %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
 {% else %}
 <p style="opacity:0.5;">ポジションなし</p>
 {% endif %}
@@ -54,7 +118,7 @@
 {% if trades %}
 <table>
     <thead>
-        <tr><th>日時</th><th>通貨</th><th>方向</th><th>エントリー</th><th>決済</th><th>損益</th><th>理由</th></tr>
+        <tr><th>日時</th><th>通貨</th><th>方向</th><th>戦略</th><th>エントリー</th><th>決済</th><th>損益</th><th>USDT</th></tr>
     </thead>
     <tbody>
         {% for t in trades %}
@@ -62,12 +126,21 @@
             <td>{{ t.ts_str }}</td>
             <td>{{ t.symbol }}</td>
             <td>{{ t.side | upper }}</td>
+            <td>
+              <span style="font-size:0.72rem; padding:0.1rem 0.3rem; border-radius:3px;
+                background:{{ '#3b82f620' if t.strategy == 'pinbar' else '#a855f720' }};
+                color:{{ '#3b82f6' if t.strategy == 'pinbar' else '#a855f7' }};">
+                {{ t.strategy or '-' }}
+              </span>
+            </td>
             <td>{{ "%.2f"|format(t.entry) }}</td>
             <td>{{ "%.2f"|format(t.exit) }}</td>
             <td class="{{ 'positive' if t.pnl_pct >= 0 else 'negative' }}">
                 {{ "%.2f"|format(t.pnl_pct) }}%
             </td>
-            <td>{{ t.reason }}</td>
+            <td class="{{ 'positive' if (t.pnl_usdt or 0) >= 0 else 'negative' }}">
+                {{ "{:+.2f}".format(t.pnl_usdt or 0) }}
+            </td>
         </tr>
         {% endfor %}
     </tbody>
@@ -103,18 +176,6 @@
             {{ report.metrics.sharpe_ratio }}
         </div>
         <div class="label">SR {{ "PASS" if report.pass_fail.sharpe_ratio else "FAIL" }}</div>
-    </div>
-    <div class="metric-card">
-        <div class="value {{ 'positive' if report.pass_fail.min_sample else 'negative' }}">
-            {{ report.metrics.total_trades }}
-        </div>
-        <div class="label">サンプル {{ "PASS" if report.pass_fail.min_sample else "FAIL" }}</div>
-    </div>
-    <div class="metric-card">
-        <div class="value {{ 'positive' if report.overall == 'PASS' else 'negative' }}">
-            {{ report.overall }}
-        </div>
-        <div class="label">総合判定</div>
     </div>
 </div>
 <p style="opacity:0.5; font-size:0.8rem; margin-top:0.5rem;">
