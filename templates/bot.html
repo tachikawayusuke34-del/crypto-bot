@@ -2,7 +2,6 @@
 <html lang="ja" data-theme="dark">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Bot Dashboard - Crypto Bot</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
 <script src="/static/auth.js"></script>
@@ -12,17 +11,6 @@
   :root { --pico-font-size: 14px; }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; background: #0e1117; color: #e0e0e0; }
-
-  .top-nav {
-    display: flex; align-items: center; justify-content: center; gap: 0.5rem;
-    padding: 0.4rem 0.75rem; background: #131722; border-bottom: 1px solid #1e2433;
-  }
-  .top-nav a {
-    padding: 0.25rem 0.7rem; font-size: 0.82rem; border-radius: 6px;
-    text-decoration: none; color: #aab; border: 1px solid #333; transition: all 0.15s;
-  }
-  .top-nav a:hover { color: #fff; border-color: #555; }
-  .top-nav a.active { background: var(--pico-primary); color: #fff; border-color: var(--pico-primary); }
 
   .dashboard-container { max-width: 1200px; margin: 0 auto; padding: 0.75rem; }
 
@@ -77,15 +65,22 @@
   }
   .legend-item { display: flex; align-items: center; gap: 0.3rem; }
   .legend-dot { width: 8px; height: 8px; border-radius: 50%; }
+
+  @media (max-width: 768px), (max-height: 500px) and (pointer: coarse) {
+    .dashboard-container { padding: 0.75rem 0.7rem; }
+    .chart-controls { flex-wrap: wrap; }
+    .chart-tabs { width: 100%; min-width: 0; overflow-x: auto; }
+    .chart-tab { flex: 0 0 auto; width: auto; margin: 0; min-height: 44px; padding: 0.5rem 0.8rem; white-space: nowrap; }
+    .chart-controls select { min-height: 44px; width: auto; }
+    .chart-legend { flex-wrap: wrap; gap: 0.3rem 0.8rem; }
+    .chart-container { height: 320px; }
+  }
 </style>
+{% include "partials/app_head.html" %}
 </head>
 <body>
 
-<nav class="top-nav">
-  <a href="/">Backtest</a>
-  <a href="/bot" class="active">Dashboard</a>
-  <a href="/analysis">Analysis</a>
-</nav>
+{% include "partials/nav.html" %}
 
 <div class="dashboard-container">
   <!-- HTMX自動更新のダッシュボード部分 -->

@@ -14,7 +14,7 @@
     残高警告: 5,000 USDT を下回っています
   </div>
   {% endif %}
-  <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:0.4rem; font-size:0.78rem;">
+  <div class="m-2col" style="display:grid; grid-template-columns:repeat(4, 1fr); gap:0.4rem; font-size:0.78rem;">
     <div style="text-align:center;">
       <div style="color:{{ '#22c55e' if fund.total_pnl >= 0 else '#ef4444' }}; font-weight:700; font-size:0.95rem;">
         {{ "{:+,.2f}".format(fund.total_pnl) }}
@@ -84,7 +84,7 @@
       </span>
       <span style="font-size:0.72rem; color:#667; margin-left:auto;">{{ p.leverage }}x</span>
     </div>
-    <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:0.2rem; font-size:0.78rem; color:#aab;">
+    <div class="m-2col" style="display:grid; grid-template-columns:repeat(4, 1fr); gap:0.2rem; font-size:0.78rem; color:#aab;">
       <div>Entry <span style="color:#fff;">{{ "%.2f"|format(p.entry) }}</span></div>
       <div>TP <span style="color:#22c55e;">{{ "%.2f"|format(p.tp) }}</span></div>
       <div>SL <span style="color:#ef4444;">{{ "%.2f"|format(p.sl) }}</span></div>
@@ -116,6 +116,7 @@
 <!-- 直近の取引履歴 -->
 <h5 style="margin-top:1.5rem;">直近の取引履歴</h5>
 {% if trades %}
+<div class="table-scroll">
 <table>
     <thead>
         <tr><th>日時</th><th>通貨</th><th>方向</th><th>戦略</th><th>エントリー</th><th>決済</th><th>損益</th><th>USDT</th></tr>
@@ -145,6 +146,7 @@
         {% endfor %}
     </tbody>
 </table>
+</div>
 {% else %}
 <p style="opacity:0.5;">取引履歴なし</p>
 {% endif %}

@@ -12,7 +12,7 @@ function renderChart(data) {
             horzLines: { color: '#2a2a4a' },
         },
         width: container.clientWidth,
-        height: 450,
+        height: container.clientHeight || 450,
         timeScale: { timeVisible: true },
         crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
     });

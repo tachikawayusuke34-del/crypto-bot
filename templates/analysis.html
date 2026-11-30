@@ -2,44 +2,13 @@
 <html lang="ja" data-theme="dark">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Analysis - Crypto Bot</title>
-<!-- PWA -->
-<link rel="manifest" href="/static/manifest.json">
-<meta name="theme-color" content="#0e1117">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="CryptoBot">
-<link rel="apple-touch-icon" href="/static/icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
 <script src="/static/auth.js"></script>
 <style>
   :root { --pico-font-size: 15px; }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #0e1117; color: #e0e0e0; }
-
-  /* ナビ */
-  .top-nav {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    padding: 0.4rem 0.75rem;
-    background: #131722;
-    border-bottom: 1px solid #1e2433;
-  }
-  .top-nav a {
-    padding: 0.25rem 0.7rem;
-    font-size: 0.82rem;
-    border-radius: 6px;
-    text-decoration: none;
-    color: #aab;
-    border: 1px solid #333;
-    transition: all 0.15s;
-  }
-  .top-nav a:hover { color: #fff; border-color: #555; }
-  .top-nav a.active { background: var(--pico-primary); color: #fff; border-color: var(--pico-primary); }
 
   /* メインレイアウト 60:40 */
   .analysis-layout {
@@ -160,6 +129,7 @@
   .tab-content table.data td.date { text-align: right; color: #889; font-size: 0.72rem; white-space: nowrap; }
   .tab-content table.data a { color: #dde; text-decoration: none; }
   .widget-box { margin-bottom: 0.6rem; min-height: 40px; }
+  .widget-box iframe { color-scheme: normal; }
   .widget-credit { font-size: 0.72rem; text-align: right; margin: -0.3rem 0 0.6rem; }
 
   /* ニュース */
@@ -241,7 +211,7 @@
   }
   .event-today { background: #ef4444; color: #fff; animation: pulse 2s infinite; }
   @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.6} }
-  .top-nav .event-badge { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .controls-bar .event-badge { flex: 1 1 8rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* エントリー確認カード */
   .entry-card { background:#1e2433; border-radius:8px; padding:0.85rem; }
@@ -252,21 +222,36 @@
   #orders-list input[type="number"] { margin-bottom: 0; }
 
   @media (max-width: 1024px) {
-    .analysis-layout { grid-template-columns: 1fr; height: auto; }
+    .analysis-layout { grid-template-columns: minmax(0, 1fr); height: auto; }
     .chart-panel { height: 50vh; }
-    html, body { height: auto; overflow: auto; }
+    html { height: auto; overflow: auto; }
+    body { height: auto; overflow: visible; }
+    /* 下まで読んでもタブを切り替えられるように、上に残す */
+    .insight-panel { overflow: visible; }
+    .tabs { position: sticky; top: var(--safe-top); z-index: 5; background: #171c28; }
+    .tab-content { overflow: visible; }
+    .tab-content h4.day-label { position: static; }
+  }
+  @media (max-width: 768px), (max-height: 500px) and (pointer: coarse) {
+    .chart-panel { height: 46vh; min-height: 280px; }
+    .insight-panel { border-left: 0; padding: 0.5rem 0.7rem; }
+    .controls-bar select, .controls-bar button { min-height: 44px; }
+    .tab-btn { min-height: 48px; font-size: 12.5px; }
+    .chip { min-height: 38px; padding: 0.3rem 0.9rem; }
+    .tab-content summary { padding: 0.4rem 0; }
+    .trader-links a { padding: 0.5rem 0.8rem; }
+    .gen-btn { min-height: 44px; }
+    #orders-list button { min-height: 44px; }
+  }
+  @media (max-width: 360px) {
+    .tab-btn { font-size: 11px; }
   }
 </style>
+{% include "partials/app_head.html" %}
 </head>
 <body>
 
-<nav class="top-nav">
-  <a href="/">Backtest</a>
-  <a href="/bot">Dashboard</a>
-  <a href="/analysis" class="active">Analysis</a>
-  <a href="/analysis/radio">音声</a>
-  <span class="event-badge event-today" id="today-badge" hidden></span>
-</nav>
+{% include "partials/nav.html" %}
 
 <div class="analysis-layout">
   <!-- 左60%: TradingView チャート -->
@@ -288,6 +273,7 @@
         {% endfor %}
       </select>
       <button class="gen-btn outline" id="btn-refresh" onclick="refreshTab()">更新</button>
+      <span class="event-badge event-today" id="today-badge" hidden></span>
     </div>
 
     <div class="tabs">
@@ -385,9 +371,17 @@ function switchTab(btn) {
   [...INFO_TABS, 'entry'].forEach(t => {
     document.getElementById('panel-' + t).hidden = t !== activeTab;
   });
-  document.getElementById('tab-body').scrollTop = 0;
+  showTabTop();
   if (activeTab === 'entry') loadOrders();
   else loadInfo(activeTab);
+}
+
+// 切り替えたタブは先頭から見せる (スマホはページ全体がスクロールする)
+function showTabTop() {
+  const body = document.getElementById('tab-body');
+  body.scrollTop = 0;
+  const hiddenBy = document.querySelector('.tabs').getBoundingClientRect().bottom - body.getBoundingClientRect().top;
+  if (hiddenBy > 1) window.scrollBy(0, -hiddenBy);
 }
 
 function refreshTab() {
@@ -495,7 +489,7 @@ function tvEmbed(id, file, config) {
   const script = document.createElement('script');
   script.src = 'https://s3.tradingview.com/external-embedding/' + file;
   script.async = true;
-  script.text = JSON.stringify(Object.assign({ colorTheme: 'dark', locale: 'ja', isTransparent: true, width: '100%' }, config));
+  script.text = JSON.stringify(Object.assign({ colorTheme: 'dark', locale: 'ja', isTransparent: false, width: '100%' }, config));
   wrap.append(inner, script);
   box.append(wrap);
 }

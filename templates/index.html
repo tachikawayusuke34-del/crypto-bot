@@ -1,12 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
 <h3>Crypto Backtest</h3>
-<nav style="margin-bottom:1rem; justify-content:center; gap:0.5rem;">
-    <a href="/" role="button" style="padding:0.3rem 0.8rem; font-size:0.85rem;">Backtest</a>
-    <a href="/bot" role="button" class="outline" style="padding:0.3rem 0.8rem; font-size:0.85rem;">Dashboard</a>
-    <a href="/analysis" role="button" class="outline" style="padding:0.3rem 0.8rem; font-size:0.85rem;">Analysis</a>
-</nav>
-
 <div class="grid-layout">
     <!-- Sidebar: Controls -->
     <div>
@@ -77,4 +71,12 @@
         </p>
     </div>
 </div>
+<script>
+// スマホでは結果が入力欄の下に出るので、そこまで移動する
+document.body.addEventListener('htmx:afterSwap', e => {
+    if (e.detail.target.id === 'results' && matchMedia('(max-width: 768px)').matches) {
+        e.detail.target.scrollIntoView({ behavior: 'smooth' });
+    }
+});
+</script>
 {% endblock %}
