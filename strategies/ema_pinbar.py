@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+from backtest.rules import bracket_exit, valid_bracket
 from .base import Strategy
 
 
@@ -56,36 +57,34 @@ def _calc_rsi(closes: np.ndarray, period: int) -> np.ndarray:
 def _build_htf_ema_trend(df: pd.DataFrame, htf_mult: int, ema_period: int) -> np.ndarray:
     """上位足EMAのトレンド方向を基準足にマッピングして返す。
     +1 = 上昇トレンド (EMA前足比上昇), -1 = 下降トレンド, 0 = 不明。
+
+    各基準足では、その足の確定時点で「確定済み」の上位足だけを使う
+    (未来の価格を参照しない)。上位足の区切りは時刻 (ts) でそろえる。
     """
     n = len(df)
     trend = np.zeros(n, dtype=np.int8)
-
-    # 基準足をhtf_mult本ごとにグループ化して上位足OHLCを構築
-    n_groups = n // htf_mult
-    if n_groups < ema_period + 1:
+    if n < 2:
         return trend
 
-    htf_closes = np.empty(n_groups)
-    for g in range(n_groups):
-        start = g * htf_mult
-        end = start + htf_mult
-        htf_closes[g] = df["close"].values[end - 1]
+    ts = df["ts"].to_numpy(dtype=np.int64)
+    step = int(np.median(np.diff(ts)))
+    span = step * htf_mult
+    group = ts // span
+    new_group = group[1:] != group[:-1]
 
-    # 上位足EMA計算
-    htf_ema = np.full(n_groups, np.nan)
-    multiplier = 2.0 / (ema_period + 1)
-    htf_ema[0] = htf_closes[0]
-    for g in range(1, n_groups):
-        htf_ema[g] = htf_closes[g] * multiplier + htf_ema[g - 1] * (1 - multiplier)
+    # 上位足の終値 = 各区切りの最後の基準足の終値
+    htf_closes = df["close"].to_numpy(dtype=float)[np.r_[new_group, True]]
+    htf_ema = pd.Series(htf_closes).ewm(span=ema_period, adjust=False).mean().to_numpy()
 
-    # 上位足トレンドを基準足に展開
-    for g in range(1, n_groups):
-        if np.isnan(htf_ema[g]) or np.isnan(htf_ema[g - 1]):
-            continue
-        direction = 1 if htf_ema[g] > htf_ema[g - 1] else -1
-        start = g * htf_mult
-        end = min(start + htf_mult, n)
-        trend[start:end] = direction
+    # 各基準足の時点で確定している最新の上位足の番号
+    group_no = np.cumsum(np.r_[False, new_group])
+    closes_group = (ts + step) % span == 0
+    last_done = group_no - 1 + closes_group
+
+    for i in range(n):
+        g = last_done[i]
+        if g >= ema_period:
+            trend[i] = 1 if htf_ema[g] > htf_ema[g - 1] else -1
 
     return trend
 
@@ -106,6 +105,13 @@ class EMA10PinBarStrategy(Strategy):
       3. RSI <= rsi_short_threshold
       4. 上位足EMA10が下降トレンド
       → 次足でエントリー、利確=直近安値、損切り=ピンバー高値
+
+    出力列:
+      signal … エントリーする足にだけ 1 (ロング) / -1 (ショート)
+      tp, sl … そのエントリーの利確・損切り価格
+    決済は tp / sl への到達で判定する (backtest.rules.bracket_exit)。
+    最後の足でセットアップが完成した場合は、次の足の注文内容を
+    df.attrs["pending_entry"] に入れる。
     """
     name = "ema10_pinbar"
     description = "EMA10×ピンバー"
@@ -198,6 +204,9 @@ class EMA10PinBarStrategy(Strategy):
         df = df.copy()
         df["ema10"] = df["close"].ewm(span=ema_period, adjust=False).mean()
         df["signal"] = 0
+        df["tp"] = np.nan
+        df["sl"] = np.nan
+        df.attrs["pending_entry"] = None
 
         closes = df["close"].values
         opens = df["open"].values
@@ -212,6 +221,28 @@ class EMA10PinBarStrategy(Strategy):
         # 上位足トレンド計算
         htf_trend = _build_htf_ema_trend(df, htf_mult, ema_period)
 
+        def try_enter(side: str, j: int) -> tuple[float, float] | None:
+            """足 j のピンバーを受けて次の足でエントリーする。成立すれば (tp, sl)。"""
+            entry_idx = j + 1
+            lb_start = max(0, entry_idx - lookback)
+            if side == "long":
+                tp = float(np.max(highs[lb_start:entry_idx]))
+                sl = float(lows[j])
+            else:
+                tp = float(np.min(lows[lb_start:entry_idx]))
+                sl = float(highs[j])
+            # 次の足がまだ無い場合は、直近の終値を仮の価格として確認する
+            price = float(opens[entry_idx]) if entry_idx < n else float(closes[j])
+            if not valid_bracket(side, price, tp, sl):
+                return None
+            if entry_idx < n:
+                df.iloc[entry_idx, df.columns.get_loc("signal")] = 1 if side == "long" else -1
+                df.iloc[entry_idx, df.columns.get_loc("tp")] = tp
+                df.iloc[entry_idx, df.columns.get_loc("sl")] = sl
+            else:
+                df.attrs["pending_entry"] = {"side": side, "tp": tp, "sl": sl}
+            return tp, sl
+
         side = None  # "long" or "short"
         tp_price = 0.0
         sl_price = 0.0
@@ -219,32 +250,10 @@ class EMA10PinBarStrategy(Strategy):
         min_start = max(ema_period + 1, rsi_period + 1)
         i = min_start
         while i < n:
-            # --- ポジション保有中: TP/SL判定 ---
-            if side == "long":
-                if highs[i] >= tp_price:
-                    df.iloc[i, df.columns.get_loc("signal")] = -1
+            # --- ポジション保有中: TP/SL判定 (エントリーした足も含む) ---
+            if side is not None:
+                if bracket_exit(side, opens[i], highs[i], lows[i], tp_price, sl_price):
                     side = None
-                    i += 1
-                    continue
-                if lows[i] <= sl_price:
-                    df.iloc[i, df.columns.get_loc("signal")] = -1
-                    side = None
-                    i += 1
-                    continue
-                i += 1
-                continue
-
-            if side == "short":
-                if lows[i] <= tp_price:
-                    df.iloc[i, df.columns.get_loc("signal")] = 1
-                    side = None
-                    i += 1
-                    continue
-                if highs[i] >= sl_price:
-                    df.iloc[i, df.columns.get_loc("signal")] = 1
-                    side = None
-                    i += 1
-                    continue
                 i += 1
                 continue
 
@@ -257,22 +266,19 @@ class EMA10PinBarStrategy(Strategy):
                     if lows[j] <= ema[j]:
                         if _is_bullish_pinbar(opens[j], highs[j], lows[j], closes[j],
                                               pinbar_ratio):
-                            entry_idx = j + 1
-                            if entry_idx >= n:
-                                break
                             # RSIフィルター
                             if use_rsi and (np.isnan(rsi[j]) or rsi[j] < rsi_long_th):
                                 continue
                             # 上位足トレンドフィルター
                             if htf_trend[j] != 1:
                                 continue
-                            df.iloc[entry_idx, df.columns.get_loc("signal")] = 1
-                            lb_start = max(0, entry_idx - lookback)
-                            tp_price = float(np.max(highs[lb_start:entry_idx]))
-                            sl_price = float(lows[j])
+                            levels = try_enter("long", j)
+                            if levels is None:
+                                continue
+                            tp_price, sl_price = levels
                             side = "long"
                             entered = True
-                            i = entry_idx + 1
+                            i = j + 1
                             break
                 if entered:
                     continue
@@ -288,22 +294,19 @@ class EMA10PinBarStrategy(Strategy):
                     if highs[j] >= ema[j]:
                         if _is_bearish_pinbar(opens[j], highs[j], lows[j], closes[j],
                                               pinbar_ratio):
-                            entry_idx = j + 1
-                            if entry_idx >= n:
-                                break
                             # RSIフィルター
                             if use_rsi and (np.isnan(rsi[j]) or rsi[j] > rsi_short_th):
                                 continue
                             # 上位足トレンドフィルター
                             if htf_trend[j] != -1:
                                 continue
-                            df.iloc[entry_idx, df.columns.get_loc("signal")] = -1
-                            lb_start = max(0, entry_idx - lookback)
-                            tp_price = float(np.min(lows[lb_start:entry_idx]))
-                            sl_price = float(highs[j])
+                            levels = try_enter("short", j)
+                            if levels is None:
+                                continue
+                            tp_price, sl_price = levels
                             side = "short"
                             entered = True
-                            i = entry_idx + 1
+                            i = j + 1
                             break
                 if entered:
                     continue

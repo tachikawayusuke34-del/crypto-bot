@@ -6,13 +6,19 @@ trades.csv に決済結果を追記する。
 fund.json でデモ資金残高を管理する。
 """
 
+import asyncio
 import json
 import csv
+import sys
 import time
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
+
+from backtest.rules import COST_RATE, bracket_exit, valid_bracket
+from bitget.client import fetch_ohlcv
 
 logger = logging.getLogger("bot")
 
@@ -37,6 +43,9 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 POSITIONS_FILE = DATA_DIR / "positions.json"
 TRADES_FILE = DATA_DIR / "trades.csv"
 FUND_FILE = DATA_DIR / "fund.json"
+
+# 注文・決済・停止判定が同時にファイルを書き換えないようにする
+_lock = asyncio.Lock()
 
 SYMBOLS = {
     "BTC": "BTCUSDT",
@@ -117,6 +126,8 @@ def get_fund_status() -> dict:
         "losses": fund["losses"],
         "win_rate": round(fund["wins"] / fund["total_trades"] * 100, 1) if fund["total_trades"] > 0 else 0,
         "low_balance_warning": fund["balance"] < LOW_BALANCE_WARNING,
+        "halted": fund.get("halted"),
+        "daily_stopped": fund.get("daily_stop_day") == _today(),
     }
 
 
@@ -175,6 +186,82 @@ async def get_current_price(symbol: str) -> float | None:
     return None
 
 
+def _today() -> str:
+    """日次の区切り (UTC。日本時間では朝9時)。"""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+async def _current_equity(fund: dict) -> float | None:
+    """残高 + 含み損益。価格が1つでも取れなければ None。"""
+    equity = fund["balance"]
+    for key, pos in _load_positions().items():
+        if pos is None:
+            continue
+        price = await get_current_price(pos.get("symbol", key.split("_")[0]))
+        if price is None:
+            return None
+        move = (price - pos["entry"]) / pos["entry"]
+        if pos["side"] == "short":
+            move = -move
+        size = fund["balance"] * MAX_RISK_PER_TRADE * pos.get("leverage", DEFAULT_LEVERAGE)
+        equity += size * move
+    return equity
+
+
+async def _check_risk_limits() -> str | None:
+    """最大DDと日次損失を確認する。新規注文を止める理由があれば返す。"""
+    fund = _load_fund()
+    if fund.get("halted"):
+        return fund["halted"]
+
+    equity = await _current_equity(fund)
+    if equity is None:
+        return "価格が取得できず、損失の上限を確認できません"
+
+    today = _today()
+    if fund.get("day") != today:
+        fund["day"] = today
+        fund["day_start_equity"] = equity
+    fund["peak_equity"] = max(fund.get("peak_equity", fund["initial_capital"]), equity)
+
+    drawdown = equity / fund["peak_equity"] - 1
+    daily = equity / fund["day_start_equity"] - 1
+    reason = None
+    if drawdown <= MAX_DRAWDOWN_STOP:
+        reason = f"最大ドローダウン {drawdown:.1%} で停止中 (再開は手動)"
+        fund["halted"] = reason
+        logger.error("[risk] %s", reason)
+    elif daily <= DAILY_LOSS_LIMIT:
+        if fund.get("daily_stop_day") != today:
+            logger.warning("[risk] 本日の損失 %.1f%% — 今日の新規注文を停止", daily * 100)
+        fund["daily_stop_day"] = today
+
+    if reason is None and fund.get("daily_stop_day") == today:
+        reason = "1日の損失上限に達したため、今日は停止"
+
+    _save_fund(fund)
+    return reason
+
+
+async def enforce_risk_limits() -> str | None:
+    """停止条件を確認し、最大DDを超えていれば全ポジションを決済する。"""
+    async with _lock:
+        reason = await _check_risk_limits()
+        if _load_fund().get("halted"):
+            for key, pos in _load_positions().items():
+                if pos is not None:
+                    await _close_position(key, force_reason="DD_STOP")
+        return reason
+
+
+def resume_trading() -> None:
+    """最大DDによる停止を手動で解除する。現在の残高を新しい基準にする。"""
+    fund = _load_fund()
+    fund.pop("halted", None)
+    fund["peak_equity"] = fund["balance"]
+    _save_fund(fund)
+
+
 async def place_demo_order(signal: dict) -> bool:
     """デモ注文を出してpositions.jsonに記録する。
 
@@ -187,8 +274,16 @@ async def place_demo_order(signal: dict) -> bool:
         "tp": (optional) TP価格,
         "sl": (optional) SL価格,
         "leverage": (optional) レバレッジ,
+        "bar_ts": (optional) エントリーした足の開始時刻(ms)。指定すると
+                  過去検証と同じく足の高値・安値で TP/SL を判定する,
+        "timeframe": (optional) その足の種類 ("30m" など),
     }
     """
+    async with _lock:
+        return await _place_demo_order(signal)
+
+
+async def _place_demo_order(signal: dict) -> bool:
     symbol = signal["symbol"]
     side = signal["side"]
     reason = signal.get("reason", "unknown")
@@ -202,6 +297,11 @@ async def place_demo_order(signal: dict) -> bool:
             "[%s] 連続損失 %d 回 — 注文スキップ: %s %s",
             strategy, consecutive, side, symbol,
         )
+        return False
+
+    stop_reason = await _check_risk_limits()
+    if stop_reason:
+        logger.warning("[%s] %s — 注文スキップ: %s %s", strategy, stop_reason, side, symbol)
         return False
 
     positions = _load_positions()
@@ -229,6 +329,12 @@ async def place_demo_order(signal: dict) -> bool:
     if signal.get("tp") and signal.get("sl"):
         tp = float(signal["tp"])
         sl = float(signal["sl"])
+        if not valid_bracket(side, price, tp, sl):
+            logger.warning(
+                "[%s] 価格が TP/SL の範囲外のため注文中止: %s %s @ %s TP=%s SL=%s",
+                strategy, side, symbol, price, tp, sl,
+            )
+            return False
     else:
         if side == "long":
             tp = round(price * (1 + TP_PCT), 4)
@@ -248,6 +354,9 @@ async def place_demo_order(signal: dict) -> bool:
         "symbol": symbol,
         "opened_at": int(time.time()),
     }
+    if signal.get("bar_ts"):
+        positions[key]["bar_ts"] = signal["bar_ts"]
+        positions[key]["timeframe"] = signal["timeframe"]
     _save_positions(positions)
 
     logger.info(
@@ -262,45 +371,75 @@ async def close_position(pos_key: str) -> dict | None:
 
     Returns: 決済情報dict or None (未決済)。
     """
+    async with _lock:
+        return await _close_position(pos_key)
+
+
+async def _find_exit(symbol: str, pos: dict) -> tuple[float, str] | None:
+    """TP/SLに届いたかを調べる。(決済価格, "TP"|"SL") or None。"""
+    side, tp, sl = pos["side"], pos["tp"], pos["sl"]
+
+    if pos.get("bar_ts"):
+        # 過去検証と同じ: エントリー以降の確定足を順に高値・安値で判定する
+        try:
+            candles = await fetch_ohlcv(symbol, pos["timeframe"], pos["bar_ts"])
+        except Exception as e:
+            logger.error("足の取得失敗 — 決済チェック中止: %s %s", symbol, e)
+            return None
+        for c in candles:
+            hit = bracket_exit(side, c["open"], c["high"], c["low"], tp, sl)
+            if hit:
+                return hit
+        return None
+
+    price = await get_current_price(symbol)
+    if price is None:
+        logger.error("価格取得失敗 — 決済チェック中止: %s", symbol)
+        return None
+    if side == "long":
+        if price >= tp:
+            return price, "TP"
+        if price <= sl:
+            return price, "SL"
+    else:  # short
+        if price <= tp:
+            return price, "TP"
+        if price >= sl:
+            return price, "SL"
+    return None
+
+
+async def _close_position(pos_key: str, force_reason: str | None = None) -> dict | None:
     positions = _load_positions()
     pos = positions.get(pos_key)
     if pos is None:
         return None
 
     symbol = pos.get("symbol", pos_key.split("_")[0])
-    price = await get_current_price(symbol)
-    if price is None:
-        logger.error("価格取得失敗 — 決済チェック中止: %s", pos_key)
-        return None
-
     side = pos["side"]
     entry = pos["entry"]
-    tp = pos["tp"]
-    sl = pos["sl"]
     strategy = pos.get("strategy", "pinbar")
     leverage = pos.get("leverage", DEFAULT_LEVERAGE)
     reason = pos.get("reason", "unknown")
-    exit_reason = None
 
-    if side == "long":
-        if price >= tp:
-            exit_reason = "TP"
-        elif price <= sl:
-            exit_reason = "SL"
-    else:  # short
-        if price <= tp:
-            exit_reason = "TP"
-        elif price >= sl:
-            exit_reason = "SL"
-
-    if exit_reason is None:
-        return None
-
-    # 損益計算 (%)
-    if side == "long":
-        pnl_pct = round((price - entry) / entry * 100, 4)
+    if force_reason:
+        price = await get_current_price(symbol)
+        if price is None:
+            logger.error("価格取得失敗 — 強制決済は次回に再試行: %s", pos_key)
+            return None
+        exit_reason = force_reason
     else:
-        pnl_pct = round((entry - price) / entry * 100, 4)
+        hit = await _find_exit(symbol, pos)
+        if hit is None:
+            return None
+        price, exit_reason = hit
+
+    # 損益計算 (%) — 往復の手数料と滑りを引く
+    if side == "long":
+        gross_pct = (price - entry) / entry * 100
+    else:
+        gross_pct = (entry - price) / entry * 100
+    pnl_pct = round(gross_pct - COST_RATE * 100 * (1 + price / entry), 4)
 
     # レバレッジ適用した実損益 (USDT)
     fund = _load_fund()
@@ -308,6 +447,7 @@ async def close_position(pos_key: str) -> dict | None:
     pnl_usdt = round(position_size * (pnl_pct / 100), 2)
 
     # positions.json をクリア
+    positions = _load_positions()
     positions[pos_key] = None
     _save_positions(positions)
 
@@ -340,3 +480,11 @@ async def close_position(pos_key: str) -> dict | None:
         strategy, side.upper(), symbol, entry, price, pnl_pct, pnl_usdt, exit_reason, fund["balance"],
     )
     return trade_row
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["resume"]:
+        resume_trading()
+        print("停止を解除しました。")
+    else:
+        print("使い方: py -m bot.demo_trader resume  (最大DDによる停止を解除)")

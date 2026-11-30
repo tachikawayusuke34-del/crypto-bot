@@ -15,7 +15,7 @@ async def init_db():
     db = await get_db()
     try:
         await db.execute("""
-            CREATE TABLE IF NOT EXISTS ohlcv_cache (
+            CREATE TABLE IF NOT EXISTS ohlcv_closed (
                 symbol TEXT NOT NULL,
                 granularity TEXT NOT NULL,
                 ts INTEGER NOT NULL,
@@ -40,7 +40,7 @@ async def get_cached_ohlcv(symbol: str, granularity: str, start_ts: int, end_ts:
     db = await get_db()
     try:
         cursor = await db.execute(
-            """SELECT ts, open, high, low, close, volume FROM ohlcv_cache
+            """SELECT ts, open, high, low, close, volume FROM ohlcv_closed
                WHERE symbol=? AND granularity=? AND ts>=? AND ts<=?
                ORDER BY ts""",
             (symbol, granularity, start_ts, end_ts),
@@ -60,7 +60,7 @@ async def save_ohlcv(symbol: str, granularity: str, candles: list[dict]):
     db = await get_db()
     try:
         await db.executemany(
-            """INSERT OR REPLACE INTO ohlcv_cache (symbol, granularity, ts, open, high, low, close, volume)
+            """INSERT OR REPLACE INTO ohlcv_closed (symbol, granularity, ts, open, high, low, close, volume)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             [(symbol, granularity, c["ts"], c["open"], c["high"], c["low"], c["close"], c["volume"]) for c in candles],
         )

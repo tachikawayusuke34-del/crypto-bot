@@ -1,175 +1,149 @@
 import pandas as pd
 import numpy as np
 
+from .rules import COST_RATE, bracket_exit
+
+MS_PER_YEAR = 365 * 24 * 60 * 60 * 1000
+
 
 def run_backtest(
     df: pd.DataFrame,
     initial_capital: float = 10000.0,
     leverage: int = 1,
+    cost_rate: float = COST_RATE,
 ) -> dict:
-    """Run backtest on a DataFrame that has 'close', 'signal' columns.
+    """Run backtest on a DataFrame that has 'ts', 'close', 'signal' columns.
 
     signal:  1 = open long / close short
             -1 = open short / close long
              0 = hold
 
+    df に 'tp' / 'sl' 列がある場合 (利確・損切り型の戦略):
+        signal のある足の始値でエントリーし、tp / sl への到達で決済する
+        ('open', 'high', 'low' 列が必要)。
+    無い場合: signal のある足の終値でエントリー・決済する。
+
     leverage: position size multiplier (1–20).
-        - Position notional = capital * leverage
-        - Margin = capital (collateral kept aside)
-        - Margin ratio = equity / notional * 100
-        - Liquidation when margin ratio <= 0 (equity depleted)
+        - Position notional = margin * leverage
+        - Liquidation when equity is depleted
+
+    cost_rate: 片道の手数料 + 滑り (建玉金額に対する割合)。
 
     Returns performance metrics and trade log.
     """
     df = df.copy().reset_index(drop=True)
+    bracket = {"tp", "sl"}.issubset(df.columns)
 
     capital = initial_capital
     margin = 0.0        # collateral locked for current position
-    position = 0.0      # coin qty (positive=long, negative=short)
+    invested = 0.0      # エントリー前の資金 (証拠金 + エントリー手数料)
+    qty = 0.0           # coin qty (常に正)
     entry_price = 0.0
+    tp = sl = 0.0
     trades = []
     equity_curve = []
     margin_ratio_curve = []
     min_margin_ratio = float("inf")
     side = None          # "long" | "short" | None
     liquidated_count = 0
+    total_cost = 0.0
 
-    for i, row in df.iterrows():
-        price = row["close"]
+    def unrealized(price: float) -> float:
+        return qty * (price - entry_price) if side == "long" else qty * (entry_price - price)
 
-        # --- Compute current equity & margin ratio ---
-        if side == "long":
-            unrealized_pnl = position * (price - entry_price)
-            current_equity = capital + margin + unrealized_pnl
-            notional = position * price
-            mr = (margin + unrealized_pnl) / notional * 100 if notional > 0 else 0
-        elif side == "short":
-            unrealized_pnl = abs(position) * (entry_price - price)
-            current_equity = capital + margin + unrealized_pnl
-            notional = abs(position) * price
-            mr = (margin + unrealized_pnl) / notional * 100 if notional > 0 else 0
-        else:
-            current_equity = capital
-            mr = float("inf")
+    def open_position(new_side: str, price: float, ts) -> None:
+        nonlocal capital, margin, invested, qty, entry_price, side, total_cost
+        # 資金の全額を使う (手数料を引いた残りを証拠金にする)
+        invested = capital
+        margin = capital / (1 + leverage * cost_rate)
+        total_cost += invested - margin
+        qty = margin * leverage / price
+        capital = 0.0
+        entry_price = price
+        side = new_side
+        trades.append({
+            "type": "BUY" if side == "long" else "SHORT",
+            "ts": ts,
+            "price": price,
+            "qty": qty,
+        })
 
-        equity_curve.append({"ts": row["ts"], "equity": current_equity})
-        if side is not None:
-            margin_ratio_curve.append({"ts": row["ts"], "margin_ratio": round(mr, 2)})
-            if mr < min_margin_ratio:
-                min_margin_ratio = mr
-
-        # --- Liquidation check ---
-        if side is not None and mr <= 0:
+    def close_position(price: float, ts, reason: str = "") -> None:
+        nonlocal capital, margin, qty, side, total_cost, liquidated_count
+        exit_cost = qty * price * cost_rate
+        remaining = margin + unrealized(price) - exit_cost
+        total_cost += exit_cost
+        label = "SELL" if side == "long" else "CLOSE SHORT"
+        if remaining <= 0:
             # Equity wiped out
-            loss_pct = -100.0
-            trades.append({
-                "type": "LIQUIDATED",
-                "ts": row["ts"],
-                "price": price,
-                "qty": abs(position),
-                "pnl_pct": loss_pct,
-            })
-            capital = 0.0
-            margin = 0.0
-            position = 0.0
-            side = None
+            remaining = 0.0
+            label = "LIQUIDATED"
             liquidated_count += 1
-            # After liquidation, no capital left — stop
-            continue
+        elif reason == "forced":
+            label += " (forced)"
+        trades.append({
+            "type": label,
+            "ts": ts,
+            "price": price,
+            "qty": qty,
+            "pnl_pct": round((remaining - invested) / invested * 100, 2),
+            "reason": reason,
+        })
+        capital = remaining
+        margin = 0.0
+        qty = 0.0
+        side = None
 
-        # --- Signals ---
-        if row["signal"] == 1:
-            if side == "short":
-                # Close short
-                pnl_amt = abs(position) * (entry_price - price)
-                capital += margin + pnl_amt
-                margin = 0.0
-                pnl_pct = pnl_amt / (abs(position) * entry_price / leverage) * 100
-                trades.append({
-                    "type": "CLOSE SHORT",
-                    "ts": row["ts"],
-                    "price": price,
-                    "qty": abs(position),
-                    "pnl_pct": round(pnl_pct, 2),
-                })
-                position = 0.0
-                side = None
-            elif side is None and capital > 0:
-                # Open long: use all capital as margin, position = margin * leverage
-                margin = capital
-                capital = 0.0
-                notional = margin * leverage
-                position = notional / price
-                entry_price = price
-                side = "long"
-                trades.append({
-                    "type": "BUY",
-                    "ts": row["ts"],
-                    "price": price,
-                    "qty": position,
-                })
+    for _, row in df.iterrows():
+        price = row["close"]
+        signal = row["signal"]
 
-        elif row["signal"] == -1:
-            if side == "long":
-                # Close long
-                pnl_amt = position * (price - entry_price)
-                capital = margin + pnl_amt
-                margin = 0.0
-                pnl_pct = pnl_amt / (position * entry_price / leverage) * 100
-                trades.append({
-                    "type": "SELL",
-                    "ts": row["ts"],
-                    "price": price,
-                    "qty": position,
-                    "pnl_pct": round(pnl_pct, 2),
-                })
-                position = 0.0
-                side = None
-            elif side is None and capital > 0:
-                # Open short
-                margin = capital
-                capital = 0.0
-                notional = margin * leverage
-                position = -(notional / price)
-                entry_price = price
-                side = "short"
-                trades.append({
-                    "type": "SHORT",
-                    "ts": row["ts"],
-                    "price": price,
-                    "qty": abs(position),
-                })
+        if bracket:
+            # --- 始値でエントリー ---
+            if side is None and capital > 0 and signal != 0 and pd.notna(row["tp"]):
+                tp, sl = row["tp"], row["sl"]
+                open_position("long" if signal == 1 else "short", row["open"], row["ts"])
+            # --- ロスカット / 損切り / 利確 ---
+            if side is not None:
+                hit = bracket_exit(side, row["open"], row["high"], row["low"], tp, sl)
+                if hit and hit[1] == "SL":
+                    worst = hit[0]
+                else:
+                    worst = row["low"] if side == "long" else row["high"]
+                if margin + unrealized(worst) <= 0:
+                    close_position(worst, row["ts"], "liquidation")
+                elif hit:
+                    close_position(hit[0], row["ts"], hit[1])
+        else:
+            if side is not None and margin + unrealized(price) <= 0:
+                close_position(price, row["ts"], "liquidation")
+            elif signal == 1:
+                if side == "short":
+                    close_position(price, row["ts"])
+                elif side is None and capital > 0:
+                    open_position("long", price, row["ts"])
+            elif signal == -1:
+                if side == "long":
+                    close_position(price, row["ts"])
+                elif side is None and capital > 0:
+                    open_position("short", price, row["ts"])
+
+        # --- 足の終値時点の資産と証拠金維持率 ---
+        if side is not None:
+            equity = margin + unrealized(price)
+            mr = equity / (qty * price) * 100
+            margin_ratio_curve.append({"ts": row["ts"], "margin_ratio": round(mr, 2)})
+            min_margin_ratio = min(min_margin_ratio, mr)
+        else:
+            equity = capital
+        equity_curve.append({"ts": row["ts"], "equity": equity})
 
     # --- Close open position at last price ---
     if side is not None and len(df) > 0:
-        last_price = df.iloc[-1]["close"]
-        if side == "long":
-            pnl_amt = position * (last_price - entry_price)
-            capital = margin + pnl_amt
-            pnl_pct = pnl_amt / (position * entry_price / leverage) * 100
-            trades.append({
-                "type": "SELL (forced)",
-                "ts": df.iloc[-1]["ts"],
-                "price": last_price,
-                "qty": position,
-                "pnl_pct": round(pnl_pct, 2),
-            })
-        elif side == "short":
-            pnl_amt = abs(position) * (entry_price - last_price)
-            capital = margin + pnl_amt
-            pnl_pct = pnl_amt / (abs(position) * entry_price / leverage) * 100
-            trades.append({
-                "type": "CLOSE SHORT (forced)",
-                "ts": df.iloc[-1]["ts"],
-                "price": last_price,
-                "qty": abs(position),
-                "pnl_pct": round(pnl_pct, 2),
-            })
-        margin = 0.0
-        position = 0.0
-        side = None
+        close_position(df.iloc[-1]["close"], df.iloc[-1]["ts"], "forced")
+        equity_curve[-1]["equity"] = capital
 
-    final_equity = capital + margin
+    final_equity = capital
     total_return = (final_equity - initial_capital) / initial_capital * 100
 
     # --- Metrics ---
@@ -186,22 +160,25 @@ def run_backtest(
         float("inf") if wins else 0
     )
 
-    # Max drawdown
-    eq = pd.Series([e["equity"] for e in equity_curve])
+    # Max drawdown (開始資金も山の候補に含める)
+    eq = pd.Series([initial_capital] + [e["equity"] for e in equity_curve])
     peak = eq.cummax()
     drawdown = (eq - peak) / peak * 100
-    max_drawdown = drawdown.min() if len(drawdown) > 0 else 0
+    max_drawdown = drawdown.min()
 
-    # Sharpe ratio (annualized, assuming hourly data)
+    # Sharpe ratio (annualized, 足の間隔から1年の本数を計算)
+    sharpe = 0
     if len(equity_curve) > 1:
-        returns = eq.pct_change().dropna()
-        sharpe = (returns.mean() / returns.std() * np.sqrt(8760)) if returns.std() > 0 else 0
-    else:
-        sharpe = 0
+        returns = eq.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
+        step = df["ts"].diff().median()
+        if returns.std() > 0 and step > 0:
+            sharpe = returns.mean() / returns.std() * np.sqrt(MS_PER_YEAR / step)
 
     return {
         "initial_capital": initial_capital,
         "leverage": leverage,
+        "cost_rate_pct": round(cost_rate * 100, 3),
+        "total_cost": round(total_cost, 2),
         "final_equity": round(final_equity, 2),
         "total_return_pct": round(total_return, 2),
         "trade_count": len(sell_trades),

@@ -1,5 +1,10 @@
 <div id="chart-container"></div>
 
+<p style="font-size:0.8rem; opacity:0.65; margin:0.6rem 0 0;">
+    対象期間: {{ result.data_start }} 〜 {{ result.data_end }}（{{ result.data_days }}日）/
+    手数料と滑り: 片道 {{ result.cost_rate_pct }}%（合計 {{ result.total_cost }} USDT）/ 資金調達料は未反映
+</p>
+
 <!-- Metrics -->
 <div class="metric-grid" style="margin-top:1rem;">
     <div class="metric-card">

@@ -9,6 +9,11 @@
     {{ "{:,.2f}".format(fund.balance) }}
     <span style="font-size:0.85rem; color:#aab;">USDT</span>
   </div>
+  {% if fund.halted or fund.daily_stopped %}
+  <div style="background:#ef444430; color:#ef4444; padding:0.3rem 0.5rem; border-radius:4px; font-size:0.78rem; margin-bottom:0.4rem; font-weight:600;">
+    {{ fund.halted or "1日の損失上限に達したため、今日は新規注文を停止中" }}
+  </div>
+  {% endif %}
   {% if fund.low_balance_warning %}
   <div style="background:#ef444430; color:#ef4444; padding:0.3rem 0.5rem; border-radius:4px; font-size:0.78rem; margin-bottom:0.4rem; font-weight:600;">
     残高警告: 5,000 USDT を下回っています

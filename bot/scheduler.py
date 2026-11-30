@@ -20,11 +20,13 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import pandas as pd
-from bitget.client import fetch_ohlcv
+from bitget.client import INTERVAL_MS, fetch_ohlcv
+from db import init_db
 from strategies.ema_pinbar import EMA10PinBarStrategy
 from bot.demo_trader import (
     place_demo_order,
     close_position,
+    enforce_risk_limits,
     _load_positions,
     _count_consecutive_losses,
     _load_fund,
@@ -48,6 +50,9 @@ STRATEGY_PARAMS = {
 TIMEFRAME = "30m"
 PINBAR_INTERVAL = 30 * 60   # 30分
 AI_INTERVAL = 60 * 60       # 1時間
+RISK_INTERVAL = 60          # 損失上限の確認間隔
+CANDLE_CLOSE_WAIT = 10      # 足の確定からデータ取得まで待つ秒数
+MAX_ENTRY_DELAY = 5 * 60    # 足の確定からこれ以上遅れたシグナルは使わない
 SYMBOLS = ["BTC", "DOGE"]
 
 # --- ロギング設定 ---
@@ -84,18 +89,28 @@ async def check_pinbar_signal(symbol: str) -> dict | None:
         logger.warning("[pinbar] ローソク足データ不足: %s (%d本)", symbol, len(candles) if candles else 0)
         return None
 
-    df = pd.DataFrame(candles)
+    # 次にエントリーする足の開始時刻 = 最新の確定足の終了時刻
+    step = INTERVAL_MS[TIMEFRAME]
+    bar_ts = candles[-1]["ts"] + step
+    delay = (end_ts - bar_ts) / 1000
+    if delay > MAX_ENTRY_DELAY:
+        logger.info("[pinbar] 足の確定から %.0f 秒経過 — 新規シグナルは見送り: %s", delay, symbol)
+        return None
+
     strategy = EMA10PinBarStrategy()
-    df = strategy.generate_signals(df, STRATEGY_PARAMS)
+    df = strategy.generate_signals(pd.DataFrame(candles), STRATEGY_PARAMS)
 
-    for offset in [-2, -1]:
-        row = df.iloc[offset]
-        if row["signal"] == 1:
-            return {"side": "long", "symbol": symbol, "reason": "pinbar", "strategy": "pinbar"}
-        elif row["signal"] == -1:
-            return {"side": "short", "symbol": symbol, "reason": "pinbar", "strategy": "pinbar"}
-
-    return None
+    pending = df.attrs.get("pending_entry")
+    if not pending:
+        return None
+    return {
+        **pending,
+        "symbol": symbol,
+        "reason": "pinbar",
+        "strategy": "pinbar",
+        "bar_ts": bar_ts,
+        "timeframe": TIMEFRAME,
+    }
 
 
 async def run_pinbar_cycle() -> None:
@@ -255,6 +270,7 @@ async def run_ai_cycle() -> None:
 
 async def main() -> None:
     """メインループ: 戦略Aは30分、戦略Bは1時間で独立実行。"""
+    await init_db()
     fund = _load_fund()
     logger.info("=== デモ自動売買Bot 起動 ===")
     logger.info("初期資金: %.2f USDT / 現在残高: %.2f USDT", fund["initial_capital"], fund["balance"])
@@ -271,7 +287,8 @@ async def main() -> None:
                 await run_pinbar_cycle()
             except Exception as e:
                 logger.exception("[pinbar] サイクルエラー: %s", e)
-            await asyncio.sleep(PINBAR_INTERVAL)
+            # 次の足が確定した直後に合わせる
+            await asyncio.sleep(PINBAR_INTERVAL - time.time() % PINBAR_INTERVAL + CANDLE_CLOSE_WAIT)
 
     async def ai_loop():
         # AI戦略は起動時に少し遅延（API負荷分散）
@@ -286,8 +303,16 @@ async def main() -> None:
                 logger.exception("[ai] サイクルエラー: %s", e)
             await asyncio.sleep(AI_INTERVAL)
 
-    # 両方を並行実行
-    await asyncio.gather(pinbar_loop(), ai_loop())
+    async def risk_loop():
+        while True:
+            try:
+                await enforce_risk_limits()
+            except Exception as e:
+                logger.exception("[risk] 確認エラー: %s", e)
+            await asyncio.sleep(RISK_INTERVAL)
+
+    # すべて並行実行
+    await asyncio.gather(risk_loop(), pinbar_loop(), ai_loop())
 
 
 if __name__ == "__main__":

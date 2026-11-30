@@ -465,6 +465,11 @@ async def do_backtest(request: Request):
     # Run backtest
     result = run_backtest(df, initial_capital=capital, leverage=leverage)
 
+    # 実際に検証できた期間
+    result["data_start"] = datetime.fromtimestamp(candles[0]["ts"] / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+    result["data_end"] = datetime.fromtimestamp(candles[-1]["ts"] / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
+    result["data_days"] = round((candles[-1]["ts"] - candles[0]["ts"]) / 86_400_000)
+
     # Format trade timestamps
     for t in result["trades"]:
         t["ts_str"] = datetime.fromtimestamp(t["ts"] / 1000, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
