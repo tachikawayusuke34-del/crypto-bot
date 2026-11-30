@@ -1,0 +1,9 @@
+<div data-swap="translate-status">
+  {% if translation == 'pending' %}
+  <p class="translate-note" data-translate="pending"><span class="spinner"></span> 英語の記事を日本語に翻訳中...</p>
+  {% elif translation == 'failed' %}
+  <p class="warn">一部を翻訳できませんでした。その記事は原文で表示しています。1分ほど後に「更新」を押してください。</p>
+  {% elif translation == 'off' %}
+  <p class="warn">翻訳が未設定のため、英語の記事は原文で表示しています。</p>
+  {% endif %}
+</div>

@@ -22,6 +22,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 from bs4 import BeautifulSoup
 
+from . import translator
 from .economic_calendar import fetch_ff_calendar
 
 logger = logging.getLogger("analysis")
@@ -174,6 +175,7 @@ NEWS_FEEDS = [
      "url": "https://www.aljazeera.com/xml/rss/all.xml"},
 ]
 NEWS_PER_SOURCE = 12
+CATEGORY_NAMES = {"crypto": "暗号資産", "policy": "金融政策", "world": "世界情勢"}
 
 
 def _load_feed(feed: dict) -> Result:
@@ -181,7 +183,29 @@ def _load_feed(feed: dict) -> Result:
                   lambda: parse_feed(_get(feed["url"]), 60))
 
 
-def get_news() -> dict:
+def _group_by_day(items: list[dict]) -> list[dict]:
+    """新しい順の記事を、日本時間の日付ごとにまとめる"""
+    today = datetime.now(JST).date()
+    days: list[dict] = []
+    for item in items:
+        if item["ts"]:
+            when = datetime.fromtimestamp(item["ts"], JST)
+            day = when.date()
+            label = f"{day.month}/{day.day} ({'月火水木金土日'[day.weekday()]})"
+            if day == today:
+                label = f"今日 {label}"
+            elif day == today - timedelta(days=1):
+                label = f"昨日 {label}"
+            item["clock"] = when.strftime("%H:%M")
+        else:
+            label, item["clock"] = "日時不明", ""
+        if not days or days[-1]["label"] != label:
+            days.append({"label": label, "items": []})
+        days[-1]["items"].append(item)
+    return days
+
+
+def get_news(translate: bool = False) -> dict:
     items, failed, stale = [], [], []
     for feed, result in zip(NEWS_FEEDS, _parallel(_load_feed, NEWS_FEEDS)):
         if result.data is None:
@@ -190,10 +214,13 @@ def get_news() -> dict:
         if result.stale:
             stale.append(f"{feed['name']} ({result.fetched}時点)")
         rows = [r for r in result.data if "/sports/" not in r["url"]]
-        items += [{**r, "source": feed["name"], "cat": feed["cat"], "en": feed["en"]}
+        items += [{**r, "source": feed["name"], "cat": feed["cat"], "en": feed["en"],
+                   "cat_name": CATEGORY_NAMES[feed["cat"]]}
                   for r in rows[:NEWS_PER_SOURCE]]
     items.sort(key=lambda x: x["ts"], reverse=True)
-    return {"items": items, "failed": failed, "stale": stale, "fetched": _now_label()}
+    translation = translator.apply(items, translate)
+    return {"days": _group_by_day(items), "translation": translation,
+            "failed": failed, "stale": stale, "fetched": _now_label()}
 
 
 # ==================== 市況: FRED (公式統計) ====================
@@ -266,7 +293,10 @@ def summarize_series(rows: list[tuple[str, float]], series: dict) -> dict:
     monthly = kind == "yoy" or series.get("monthly")
     as_of = f"{int(day[:4])}年{int(day[5:7])}月分" if monthly else f"{int(day[5:7])}/{int(day[8:])}"
     direction = "flat" if diff is None or abs(diff) < 0.005 else ("up" if diff > 0 else "down")
-    return {"value": text, "change": change, "direction": direction, "as_of": as_of}
+    return {"value": text, "change": change, "direction": direction, "as_of": as_of,
+            # 以下は音声ニュース用の数値 (priceのdiffは%、それ以外はポイント)
+            "number": value, "diff": diff, "date": day,
+            "unit": "price" if kind == "price" else "percent"}
 
 
 def _load_series(series: dict) -> dict:
@@ -430,7 +460,7 @@ def parse_monex(body: bytes, limit: int = 5) -> list[dict]:
     return items
 
 
-def get_traders() -> list[dict]:
+def get_traders(translate: bool = False) -> dict:
     with ThreadPoolExecutor(max_workers=3) as pool:
         hayes_job = pool.submit(cached, "trader:hayes", 3600, _load_hayes)
         monex_job = pool.submit(cached, "trader:hiropi", 10800,
@@ -440,7 +470,7 @@ def get_traders() -> list[dict]:
         news_results = news_job.result()
 
     pool_items = [
-        {**row, "source": feed["name"]}
+        {**row, "source": feed["name"], "en": feed["en"]}
         for feed, result in zip(NEWS_FEEDS, news_results)
         for row in (result.data or [])
     ]
@@ -451,7 +481,8 @@ def get_traders() -> list[dict]:
         card = {**trader, "posts": [], "status": "none", "fetched": ""}
         if trader["key"] in feeds:
             result = feeds[trader["key"]]
-            card["posts"] = result.data or []
+            english = trader["key"] == "hayes"
+            card["posts"] = [{**post, "en": english} for post in (result.data or [])[:3]]
             card["status"] = "failed" if result.data is None else "stale" if result.stale else "ok"
             card["fetched"] = result.fetched
             card["posts_title"] = ("最新の投稿" if trader["key"] == "hayes"
@@ -462,8 +493,9 @@ def get_traders() -> list[dict]:
                 if any(k in f"{row['title']} {row['summary']}".lower() for k in trader["keywords"])
             ]
             matches.sort(key=lambda x: x["ts"], reverse=True)
-            card["posts"] = matches[:5]
+            card["posts"] = matches[:3]
             card["status"] = "ok" if news_ok else "failed"
             card["posts_title"] = "この人が登場するニュース"
         traders.append(card)
-    return traders
+    translation = translator.apply([p for t in traders for p in t["posts"]], translate)
+    return {"traders": traders, "translation": translation}

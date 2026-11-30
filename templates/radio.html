@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#0e1117">
+<title>音声ニュース - Crypto Bot</title>
+<link rel="apple-touch-icon" href="/static/icon-192.png">
+<script src="/static/auth.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: #0e1117; color: #e8eaf0; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; line-height: 1.6; }
+  nav { display: flex; justify-content: center; gap: 0.5rem; padding: 0.5rem; background: #131722; border-bottom: 1px solid #1e2433; }
+  nav a { padding: 0.3rem 0.8rem; font-size: 0.85rem; border-radius: 6px; color: #aab; border: 1px solid #333; text-decoration: none; }
+  nav a.active { background: #0172ad; border-color: #0172ad; color: #fff; }
+  main { max-width: 560px; margin: 0 auto; padding: 0.8rem 0.9rem calc(2rem + env(safe-area-inset-bottom)); }
+  button, select { font: inherit; color: inherit; background: #1e2433; border: 1px solid #343d52; border-radius: 12px; cursor: pointer; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  .stamp { text-align: center; color: #99a; font-size: 0.85rem; margin: 0 0 0.6rem; }
+  .now { background: #171c28; border-radius: 12px; padding: 0.8rem; min-height: 8.5rem; }
+  .now .section { color: #7ab; font-size: 0.85rem; font-weight: 700; }
+  .now .line { font-size: 1.15rem; margin: 0.3rem 0 0; }
+  #btn-play { width: 100%; min-height: 7.5rem; margin: 0.7rem 0; font-size: 1.9rem; font-weight: 700; background: #0172ad; border-color: #0172ad; color: #fff; }
+  #btn-play.playing { background: #b45309; border-color: #b45309; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+  .row button { min-height: 4.5rem; font-size: 1.1rem; font-weight: 700; }
+  .message { color: #f59e0b; font-size: 0.85rem; margin: 0.6rem 0; }
+  ol { list-style: none; margin: 0.9rem 0; padding: 0; }
+  ol button { width: 100%; min-height: 3.2rem; margin-bottom: 0.4rem; text-align: left; padding: 0 0.9rem; }
+  ol button.current { border-color: #38bdf8; background: #17324a; }
+  .settings { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; }
+  .settings select, .settings button { padding: 0.55rem 0.7rem; font-size: 0.9rem; }
+  .notes { color: #99a; font-size: 0.8rem; padding-left: 1.1rem; }
+</style>
+</head>
+<body>
+
+<nav>
+  <a href="/">Backtest</a>
+  <a href="/bot">Dashboard</a>
+  <a href="/analysis">Analysis</a>
+  <a href="/analysis/radio" class="active">音声</a>
+</nav>
+
+<main>
+  <p class="stamp" id="stamp">原稿を作成中です (30秒ほどかかることがあります)</p>
+  <div class="now">
+    <div class="section" id="now-section">音声ニュース</div>
+    <p class="line" id="now-line">準備ができたら「再生」を押してください。</p>
+  </div>
+  <button id="btn-play" disabled>▶ 再生</button>
+  <div class="row">
+    <button id="btn-prev" disabled>⏮ 前の話題</button>
+    <button id="btn-next" disabled>次の話題 ⏭</button>
+  </div>
+  <p class="message" id="message" role="status" hidden></p>
+  <ol id="sections"></ol>
+  <div class="settings">
+    <select id="rate" aria-label="読み上げの速さ">
+      <option value="0.9">ゆっくり</option>
+      <option value="1" selected>標準</option>
+      <option value="1.15">少し速い</option>
+      <option value="1.3">速い</option>
+    </select>
+    <select id="voice" aria-label="声" hidden></select>
+    <button id="btn-reload">原稿を作り直す</button>
+  </div>
+  <ul class="notes">
+    <li>再生は停車中に押し、運転中は画面を操作しないでください。</li>
+    <li>画面を消したり別のアプリに切り替えたりすると、一時停止します。</li>
+    <li>音が出ないときは、マナーモードと音量を確認してください。</li>
+  </ul>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const synth = window.speechSynthesis;
+
+let lines = [];        // {section, text}
+let titles = [];
+let starts = [];       // 各話題の最初の行
+let index = 0;
+let playing = false;
+let session = 0;       // 古い読み上げの完了通知を無視するための番号
+let current = null;    // 読み上げ中の発話 (途中で破棄されないように保持)
+let spokeAt = 0;
+let started = false;
+let loadedAt = 0;
+let loading = false;
+let wakeLock = null;
+
+function saved(key) {
+  try { return localStorage.getItem('radio:' + key); } catch (e) { return null; }
+}
+function save(key, value) {
+  try { localStorage.setItem('radio:' + key, value); } catch (e) { /* 保存できなくても再生は続ける */ }
+}
+
+function message(text) {
+  $('message').textContent = text || '';
+  $('message').hidden = !text;
+}
+
+// ==================== 原稿 ====================
+function load() {
+  if (loading || playing) return;
+  loading = true;
+  $('btn-reload').disabled = true;
+  $('stamp').textContent = '原稿を作成中です (30秒ほどかかることがあります)';
+  fetch('/analysis/api/info/briefing', { signal: AbortSignal.timeout(120000) })
+    .then(r => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    })
+    .then(data => {
+      if (playing) return;  // 再生中は差し替えない
+      lines = []; titles = []; starts = [];
+      data.sections.forEach((s, n) => {
+        titles.push(s.title);
+        starts.push(lines.length);
+        s.lines.forEach(text => lines.push({ section: n, text }));
+      });
+      index = 0;
+      loadedAt = Date.now();
+      $('stamp').textContent = data.generated + ' 作成 ・ 約' + data.minutes + '分';
+      message(data.translation === 'off' ? '翻訳が未設定のため、英語の記事は読み上げません。' : '');
+      renderList();
+      render('準備ができました。「再生」を押してください。');
+    })
+    .catch(() => {
+      $('stamp').textContent = '原稿を作れませんでした';
+      message('通信を確認して「原稿を作り直す」を押してください。');
+    })
+    .finally(() => {
+      loading = false;
+      $('btn-reload').disabled = false;
+    });
+}
+
+function renderList() {
+  const list = $('sections');
+  list.textContent = '';
+  titles.forEach((title, n) => {
+    const button = document.createElement('button');
+    button.textContent = title;
+    button.addEventListener('click', () => jump(starts[n]));
+    const item = document.createElement('li');
+    item.append(button);
+    list.append(item);
+  });
+}
+
+function render(note) {
+  const ready = lines.length > 0;
+  $('btn-play').disabled = !ready || !synth;
+  $('btn-prev').disabled = $('btn-next').disabled = !ready;
+  $('btn-play').textContent = playing ? '⏸ 一時停止' : index > 0 ? '▶ 続きから' : '▶ 再生';
+  $('btn-play').classList.toggle('playing', playing);
+  if (!ready) return;
+  const line = lines[Math.min(index, lines.length - 1)];
+  $('now-section').textContent = titles[line.section];
+  $('now-line').textContent = note || line.text;
+  document.querySelectorAll('#sections button').forEach((b, n) => b.classList.toggle('current', n === line.section));
+}
+
+// ==================== 読み上げ ====================
+function japaneseVoices() {
+  return synth.getVoices().filter(v => v.lang.replace('_', '-').toLowerCase().startsWith('ja'));
+}
+
+function listVoices() {
+  const voices = japaneseVoices();
+  const select = $('voice');
+  select.hidden = voices.length < 2;
+  const preferred = saved('voice') ||
+    (voices.find(v => /kyoko|o-?ren|otoya|hattori/i.test(v.name)) || voices[0] || {}).voiceURI;
+  select.textContent = '';
+  voices.forEach(v => select.add(new Option(v.name, v.voiceURI, false, v.voiceURI === preferred)));
+}
+
+function speakCurrent() {
+  const mine = ++session;
+  if (synth.speaking || synth.pending) synth.cancel();
+  if (index >= lines.length) return finish();
+
+  const u = new SpeechSynthesisUtterance(lines[index].text);
+  u.lang = 'ja-JP';
+  const voice = japaneseVoices().find(v => v.voiceURI === $('voice').value);
+  if (voice) u.voice = voice;
+  u.rate = Number($('rate').value);
+  u.onstart = () => { if (mine === session) started = true; };
+  u.onend = () => advance(mine);
+  u.onerror = e => {
+    if (mine !== session || e.error === 'interrupted' || e.error === 'canceled') return;
+    pause('読み上げが止まりました。もう一度「続きから」を押してください。');
+  };
+  current = u;
+  started = false;
+  spokeAt = Date.now();
+  render();
+  synth.speak(u);
+}
+
+function advance(mine) {
+  if (mine !== session || !playing) return;
+  index += 1;
+  speakCurrent();
+}
+
+// iPhoneでは完了の通知が届かないことがあるため、定期的に状態を確かめる
+setInterval(() => {
+  if (!playing || document.hidden) return;
+  const elapsed = Date.now() - spokeAt;
+  const busy = synth.speaking || synth.pending;
+  const limit = (current.text.length / 3 + 15) * 1000;
+  if (!started && !synth.speaking && elapsed > 8000) {
+    pause('音声を開始できませんでした。音量を確認して、もう一度押してください。');
+  } else if (started && ((!busy && elapsed > 2000) || elapsed > limit)) {
+    advance(session);
+  }
+}, 1000);
+
+async function keepAwake() {
+  try {
+    if (!navigator.wakeLock) throw new Error('unsupported');
+    const lock = await navigator.wakeLock.request('screen');
+    if (!playing) return lock.release();
+    wakeLock = lock;
+  } catch (e) {
+    message('画面を自動でつけたままにできません。iPhoneの「設定」で自動ロックを長くしてください。');
+  }
+}
+
+function releaseAwake() {
+  if (wakeLock) wakeLock.release().catch(() => {});
+  wakeLock = null;
+}
+
+function play() {
+  if (!lines.length || !synth) return;
+  if (index >= lines.length) index = 0;
+  playing = true;
+  message('');
+  speakCurrent();   // iPhoneはボタンを押した直後に呼ぶ必要がある
+  keepAwake();
+}
+
+function pause(note) {
+  playing = false;
+  session += 1;
+  synth.cancel();
+  releaseAwake();
+  message(note);
+  render();
+}
+
+function finish() {
+  playing = false;
+  index = 0;
+  releaseAwake();
+  render('最後まで読み終わりました。');
+}
+
+function jump(to) {
+  index = to;
+  if (playing) speakCurrent();
+  else render();
+}
+
+function currentSection() {
+  return lines[Math.min(index, lines.length - 1)].section;
+}
+
+$('btn-play').addEventListener('click', () => (playing ? pause('') : play()));
+$('btn-next').addEventListener('click', () => {
+  const next = currentSection() + 1;
+  jump(next < starts.length ? starts[next] : starts[starts.length - 1]);
+});
+$('btn-prev').addEventListener('click', () => {
+  const section = currentSection();
+  // 話題の途中なら先頭へ、先頭付近なら1つ前の話題へ
+  jump(index - starts[section] > 1 ? starts[section] : starts[Math.max(section - 1, 0)]);
+});
+$('btn-reload').addEventListener('click', () => {
+  if (playing) pause('');
+  load();
+});
+$('rate').addEventListener('change', () => { save('rate', $('rate').value); if (playing) speakCurrent(); });
+$('voice').addEventListener('change', () => { save('voice', $('voice').value); if (playing) speakCurrent(); });
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (playing) pause('画面が切り替わったので一時停止しました。「続きから」で再開できます。');
+  } else if (index === 0 && Date.now() - loadedAt > 10 * 60 * 1000) {
+    load();  // 古くなった原稿は作り直す
+  }
+});
+window.addEventListener('pagehide', () => { if (synth) synth.cancel(); });
+
+if (synth) {
+  if (saved('rate')) $('rate').value = saved('rate');
+  listVoices();
+  synth.addEventListener('voiceschanged', listVoices);
+} else {
+  message('このブラウザは読み上げに対応していません。Safariで開いてください。');
+}
+load();
+</script>
+</body>
+</html>

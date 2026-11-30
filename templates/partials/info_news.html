@@ -1,17 +1,27 @@
 <div class="stamp">取得 {{ fetched }} (日本時間)</div>
 {% if failed %}<p class="warn">取得できなかった情報源: {{ failed | join('、') }}</p>{% endif %}
 {% if stale %}<p class="warn">前回値を表示中: {{ stale | join('、') }}</p>{% endif %}
+{% include "partials/translate_status.html" %}
 
-{% for n in items %}
-<article class="news-item" data-cat="{{ n.cat }}">
-  <div class="news-meta">
-    <span class="source">{{ n.source }}</span>
-    {% if n.en %}<span class="lang">英語</span>{% endif %}
-    <span>{{ n.time }}</span>
-  </div>
-  <a href="{{ n.url }}" target="_blank" rel="noopener noreferrer" {% if n.en %}lang="en"{% endif %}>{{ n.title }}</a>
-  {% if n.summary %}<p {% if n.en %}lang="en"{% endif %}>{{ n.summary }}</p>{% endif %}
-</article>
+<div data-swap="news-list">
+{% for day in days %}
+<section class="news-day">
+  <h4 class="day-label">{{ day.label }}</h4>
+  {% for n in day['items'] %}
+  <article class="news-item {{ n.cat }}" data-cat="{{ n.cat }}">
+    <div class="news-meta">
+      <span class="clock">{{ n.clock }}</span>
+      <span class="cat-label">{{ n.cat_name }}</span>
+      <span>{{ n.source }}</span>
+      {% if n.en %}<span class="lang">{{ '自動翻訳' if n.ja_title else '英語' }}</span>{% endif %}
+    </div>
+    <a class="news-title" href="{{ n.url }}" target="_blank" rel="noopener noreferrer" {% if n.en and not n.ja_title %}lang="en"{% endif %}>{{ n.ja_title or n.title }}</a>
+    {% if n.ja_summary or n.summary %}<p class="news-summary" {% if n.en and not n.ja_summary %}lang="en"{% endif %}>{{ n.ja_summary or n.summary }}</p>{% endif %}
+    {% if n.ja_title %}<details class="original"><summary>原文</summary><p lang="en">{{ n.title }}</p></details>{% endif %}
+  </article>
+  {% endfor %}
+</section>
 {% else %}
 <p class="empty">表示できるニュースがありません。</p>
 {% endfor %}
+</div>

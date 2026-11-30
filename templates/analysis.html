@@ -23,6 +23,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
+    flex-wrap: wrap;
     gap: 0.5rem;
     padding: 0.4rem 0.75rem;
     background: #131722;
@@ -165,12 +166,20 @@
   .chips { display: flex; gap: 0.3rem; flex-wrap: wrap; margin-bottom: 0.4rem; }
   .chip { margin: 0; width: auto; padding: 0.2rem 0.7rem; font-size: 0.78rem; border-radius: 999px; background: transparent; border: 1px solid #3a4256; color: #aab; }
   .chip.active { background: var(--pico-primary); border-color: var(--pico-primary); color: #fff; }
-  .news-item { margin: 0; padding: 0.55rem 0.1rem; border-radius: 0; background: transparent; box-shadow: none; border-bottom: 1px solid #2a3040; }
-  .news-meta { display: flex; gap: 0.5rem; font-size: 0.72rem; color: #889; }
-  .news-meta .source { color: #7ab; font-weight: 600; }
+  .tab-content h4.day-label { position: sticky; top: -0.6rem; z-index: 1; margin: 0.6rem 0 0.4rem; padding: 0.35rem 0.2rem; background: #171c28; color: #fff; }
+  .news-item { --cat: #f59e0b; margin: 0 0 0.5rem; padding: 0.65rem 0.75rem; background: #1e2433; border-radius: 8px; border-left: 3px solid var(--cat); box-shadow: none; }
+  .news-item.policy { --cat: #38bdf8; }
+  .news-item.world { --cat: #a78bfa; }
+  .news-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; font-size: 0.72rem; color: #99a; margin-bottom: 0.25rem; }
+  .news-meta .clock { font-variant-numeric: tabular-nums; color: #cbd5e1; }
+  .news-meta .cat-label { color: var(--cat); font-weight: 700; }
   .news-meta .lang { border: 1px solid #3a4256; border-radius: 3px; padding: 0 0.25rem; }
-  .news-item a { text-decoration: none; font-weight: 600; color: #e8eaf0; }
-  .tab-content .news-item p { font-size: 0.78rem; color: #99a; margin: 0.15rem 0 0; }
+  .news-title { display: block; font-size: 1.02rem; line-height: 1.55; font-weight: 700; color: #f1f3f8; text-decoration: none; }
+  .tab-content .news-summary { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.85rem; line-height: 1.6; color: #b8bfce; margin: 0.3rem 0 0; }
+  .tab-content details.original { margin: 0.3rem 0 0; }
+  .tab-content details.original summary { font-size: 0.72rem; color: #778; margin: 0; }
+  .tab-content details.original p { font-size: 0.78rem; color: #99a; margin: 0.2rem 0 0; }
+  .tab-content .translate-note { font-size: 0.82rem; color: #7ab; }
   .tab-content details { margin: 0.6rem 0; }
   .tab-content summary { font-size: 0.85rem; cursor: pointer; }
 
@@ -255,6 +264,7 @@
   <a href="/">Backtest</a>
   <a href="/bot">Dashboard</a>
   <a href="/analysis" class="active">Analysis</a>
+  <a href="/analysis/radio">音声</a>
   <span class="event-badge event-today" id="today-badge" hidden></span>
 </nav>
 
@@ -408,6 +418,7 @@ function loadInfo(name, force) {
       if (name === 'news') applyNewsFilter();
       if (name === 'calendar') showTodayBadge();
       if (name === 'traders') restoreMemos();
+      translateInfo(name);
     })
     .catch(err => {
       const msg = '<p class="warn load-error">読み込めませんでした (' + err.name + ')。「更新」を押してください。</p>';
@@ -417,6 +428,30 @@ function loadInfo(name, force) {
     .finally(() => {
       loading[name] = false;
       box.style.opacity = '';
+    });
+}
+
+// 原文を先に表示し、翻訳できたら見出しの部分だけを差し替える (入力中のメモは触らない)
+function translateInfo(name) {
+  const box = document.getElementById('info-' + name);
+  const note = box.querySelector('[data-translate="pending"]');
+  if (!note) return;
+
+  fetch('/analysis/api/info/' + name + '?translate=1', { signal: AbortSignal.timeout(100000) })
+    .then(r => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    })
+    .then(html => {
+      const next = new DOMParser().parseFromString(html, 'text/html');
+      box.querySelectorAll('[data-swap]').forEach(el => {
+        const fresh = next.querySelector('[data-swap="' + el.dataset.swap + '"]');
+        if (fresh) el.replaceWith(fresh);
+      });
+      if (name === 'news') applyNewsFilter();
+    })
+    .catch(() => {
+      note.textContent = '翻訳できませんでした。原文を表示しています。';
     });
 }
 
@@ -442,6 +477,9 @@ function filterNews(chip) {
 function applyNewsFilter() {
   document.querySelectorAll('.news-item').forEach(el => {
     el.hidden = newsCategory !== 'all' && el.dataset.cat !== newsCategory;
+  });
+  document.querySelectorAll('.news-day').forEach(day => {
+    day.hidden = !day.querySelector('.news-item:not([hidden])');
   });
 }
 

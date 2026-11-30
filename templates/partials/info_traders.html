@@ -4,6 +4,8 @@
   {% endfor %}
 </div>
 
+{% include "partials/translate_status.html" %}
+
 {% for t in traders %}
 <section class="card trader" data-trader="{{ t.key }}">
   <div class="trader-head">
@@ -24,12 +26,13 @@
   <p class="warn">取得できません。上のリンクから確認してください。</p>
   {% else %}
   {% if t.status == 'stale' %}<p class="warn">前回値を表示中 ({{ t.fetched }})</p>{% endif %}
-  <ul class="posts">
-    {% for p in t.posts[:3] %}
+  <ul class="posts" data-swap="posts-{{ t.key }}">
+    {% for p in t.posts %}
     <li>
-      <a href="{{ p.url }}" target="_blank" rel="noopener noreferrer">{{ p.title }}</a>
-      <small>{% if p.source %}{{ p.source }} {% endif %}{{ p.time }}</small>
-      {% if p.summary %}<p>{{ p.summary }}</p>{% endif %}
+      <a href="{{ p.url }}" target="_blank" rel="noopener noreferrer">{{ p.ja_title or p.title }}</a>
+      <small>{% if p.source %}{{ p.source }} {% endif %}{{ p.time }}{% if p.ja_title %} ・自動翻訳{% elif p.en %} ・英語{% endif %}</small>
+      {% if p.ja_summary or p.summary %}<p>{{ p.ja_summary or p.summary }}</p>{% endif %}
+      {% if p.ja_title %}<details class="original"><summary>原文</summary><p lang="en">{{ p.title }}</p></details>{% endif %}
     </li>
     {% else %}
     <li class="empty">直近の取得ニュースには登場していません。</li>

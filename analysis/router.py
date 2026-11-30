@@ -10,7 +10,7 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from . import market_info
+from . import briefing, market_info
 from .push import add_subscription, get_vapid_public_key, send_push_all
 from .limit_orders import (
     create_order, update_order, cancel_order,
@@ -64,9 +64,9 @@ def info_market(request: Request):
 
 
 @router.get("/api/info/news", response_class=HTMLResponse)
-def info_news(request: Request):
+def info_news(request: Request, translate: bool = False):
     return templates.TemplateResponse("partials/info_news.html", {
-        "request": request, **market_info.get_news(),
+        "request": request, **market_info.get_news(translate),
     })
 
 
@@ -78,10 +78,21 @@ def info_calendar(request: Request):
 
 
 @router.get("/api/info/traders", response_class=HTMLResponse)
-def info_traders(request: Request):
+def info_traders(request: Request, translate: bool = False):
     return templates.TemplateResponse("partials/info_traders.html", {
-        "request": request, "traders": market_info.get_traders(),
+        "request": request, **market_info.get_traders(translate),
     })
+
+
+# ==================== 音声ニュース ====================
+@router.get("/radio", response_class=HTMLResponse)
+async def radio_page(request: Request):
+    return templates.TemplateResponse("radio.html", {"request": request})
+
+
+@router.get("/api/info/briefing")
+def info_briefing():
+    return briefing.build()
 
 
 # ==================== エントリー管理 ====================
