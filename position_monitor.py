@@ -29,6 +29,8 @@ if sys.platform == "win32":
 from dotenv import load_dotenv
 load_dotenv()
 
+import single_instance
+
 # ==================== 設定 ====================
 # 監視間隔（秒）
 POLL_INTERVAL = 300  # 5分
@@ -42,6 +44,9 @@ DATA_DIR = Path(__file__).resolve().parent / "data"
 LOG_DIR = Path(__file__).resolve().parent / "logs"
 POSITIONS_LOG = DATA_DIR / "position_signals.csv"
 WATCH_LIST_FILE = DATA_DIR / "watchlist.json"
+STATE_FILE = DATA_DIR / "monitor_state.json"  # 再起動後に重複記録しないための保存先
+LOCK_PORT = 47214
+FETCH_FAILED = object()  # 一時的な取得失敗 (非公開とは区別する)
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -108,14 +113,18 @@ def save_watchlist(traders):
 
 # ==================== OKX ポジション取得 ====================
 def fetch_okx_positions(unique_code):
-    """OKXトレーダーの公開ポジションを取得"""
+    """OKXトレーダーの公開ポジションを取得。
+
+    戻り値: ポジションの一覧 / None (非公開) / FETCH_FAILED (今回は取得できず)
+    """
     url = "https://www.okx.com/api/v5/copytrading/public-current-subpositions"
     params = {"instType": "SWAP", "uniqueCode": unique_code}
 
     try:
         resp = requests.get(url, params=params, headers=HEADERS, timeout=10)
         if resp.status_code != 200:
-            return None
+            logger.warning(f"OKX API エラー ({unique_code}): HTTP {resp.status_code}")
+            return FETCH_FAILED
 
         data = resp.json()
         if data.get("code") == "0":
@@ -124,10 +133,11 @@ def fetch_okx_positions(unique_code):
             # ポジション非公開トレーダー
             return None
         else:
-            return None
+            logger.warning(f"OKX API エラー ({unique_code}): code {data.get('code')}")
+            return FETCH_FAILED
     except Exception as e:
         logger.warning(f"OKX API エラー ({unique_code}): {e}")
-        return None
+        return FETCH_FAILED
 
 
 def _safe_float(val, default=0.0):
@@ -185,12 +195,34 @@ def log_signal(signal_type, position):
         })
 
 
+# ==================== 状態の保存 ====================
+def load_state():
+    """前回終了時点の保有ポジションを読み込む"""
+    if not STATE_FILE.exists():
+        return {}
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)["positions"]
+    except (OSError, ValueError, KeyError) as e:
+        logger.warning(f"前回の状態を読めません。保有中のポジションは新規として記録します: {e}")
+        return {}
+
+
+def save_state(positions):
+    """途中で止まっても壊れないように、書き終えてから置き換える"""
+    tmp = STATE_FILE.with_suffix(".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"positions": positions}, f, ensure_ascii=False)
+    os.replace(tmp, STATE_FILE)
+
+
 # ==================== メイン監視ループ ====================
 class PositionMonitor:
     def __init__(self):
         # {trader_id: {position_id: position_data}} の二重辞書
-        self.current_positions = {}
+        self.current_positions = load_state()
         self.poll_count = 0
+        self.failed_count = 0  # 直近の巡回で取得に失敗した人数
         self.accessible_traders = set()  # ポジション公開しているトレーダー
         self.inaccessible_traders = set()  # ポジション非公開
 
@@ -199,6 +231,7 @@ class PositionMonitor:
         self.poll_count += 1
         new_signals = []
         close_signals = []
+        self.failed_count = 0
 
         for t in traders:
             trader_id = t["trader_id"]
@@ -209,6 +242,10 @@ class PositionMonitor:
                 continue
 
             positions = fetch_okx_positions(trader_id)
+
+            if positions is FETCH_FAILED:
+                self.failed_count += 1
+                continue  # 前回の状態を残し、次の巡回で確認する
 
             if positions is None:
                 if trader_id not in self.inaccessible_traders:
@@ -240,9 +277,11 @@ class PositionMonitor:
                 log_signal("CLOSE", old_pos)
 
             # 状態更新
-            self.current_positions[trader_id] = {
-                p["subPosId"]: parse_position(p, nickname) for p in positions
-            }
+            updated = {p["subPosId"]: parse_position(p, nickname) for p in positions}
+            changed = set(updated) != old_pos_ids
+            self.current_positions[trader_id] = updated
+            if changed:
+                save_state(self.current_positions)
 
             time.sleep(0.2)  # レート制限対策
 
@@ -255,7 +294,8 @@ class PositionMonitor:
         logger.info(
             f"  状態: 公開={len(self.accessible_traders)}人 / "
             f"非公開={len(self.inaccessible_traders)}人 / "
-            f"保有ポジション={total_pos}件 ({traders_with_pos}人)"
+            f"保有ポジション={total_pos}件 ({traders_with_pos}人) / "
+            f"取得失敗={self.failed_count}人"
         )
 
     def print_positions(self):
@@ -276,6 +316,11 @@ class PositionMonitor:
 
 
 def main():
+    lock = single_instance.acquire(LOCK_PORT)
+    if lock is None:
+        logger.error("すでに起動しています。この画面は閉じてください。")
+        return
+
     logger.info("=" * 60)
     logger.info("  エリートトレーダー ポジション監視 v1")
     logger.info(f"  監視間隔: {POLL_INTERVAL}秒（{POLL_INTERVAL//60}分）")
@@ -310,7 +355,12 @@ def main():
             ts = datetime.now().strftime("%H:%M:%S")
             logger.info(f"\n--- ポーリング #{monitor.poll_count + 1} ({ts}) ---")
 
-            new_sigs, close_sigs = monitor.poll_all(okx_traders)
+            try:
+                new_sigs, close_sigs = monitor.poll_all(okx_traders)
+            except OSError as e:
+                # CSVを表計算ソフトで開いている場合など。次の巡回でもう一度記録する
+                logger.error(f"記録に失敗しました: {e}")
+                continue
 
             # 新規ポジション通知
             for sig in new_sigs:

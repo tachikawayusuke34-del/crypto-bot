@@ -24,7 +24,7 @@ from backtest.engine import run_backtest
 from bot.webhook import router as webhook_router
 from bot.orchestrator import run_orchestrator, REPORT_FILE
 from bot.demo_trader import get_current_price, get_fund_status, DEFAULT_LEVERAGE, MAX_RISK_PER_TRADE
-from analysis import router as analysis_router
+from analysis.router import router as analysis_router
 from auth import router as auth_router, auth_middleware
 
 # Strategy registry
