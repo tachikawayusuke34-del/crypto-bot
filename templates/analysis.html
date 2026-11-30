@@ -23,6 +23,7 @@
   .top-nav {
     display: flex;
     align-items: center;
+    justify-content: center;
     gap: 0.5rem;
     padding: 0.4rem 0.75rem;
     background: #131722;
@@ -215,7 +216,7 @@
   <a href="/bot">Dashboard</a>
   <a href="/analysis" class="active">Analysis</a>
   {% if today_events %}
-  <span class="event-badge event-today" style="margin-left:auto;">本日: {{ today_events[0].name }}</span>
+  <span class="event-badge event-today">本日:{{ today_events[0].name }}</span>
   {% endif %}
 </nav>
 
