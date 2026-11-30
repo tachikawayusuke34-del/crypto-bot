@@ -59,7 +59,7 @@
   <ul class="notes">
     <li>再生は停車中に押し、運転中は画面を操作しないでください。</li>
     <li>画面を消したり別のアプリに切り替えたりすると、一時停止します。</li>
-    <li>音が出ないときは、マナーモードと音量を確認してください。</li>
+    <li>聞こえないときは、マナーモードを解除し、再生中に音量ボタンで音量を上げてください。</li>
   </ul>
 </main>
 
@@ -154,6 +154,35 @@ function render(note) {
   document.querySelectorAll('#sections button').forEach((b, n) => b.classList.toggle('current', n === line.section));
 }
 
+// ==================== マナーモード対策 ====================
+// iPhoneはマナーモードだとWebの読み上げを鳴らさない。再生中だけ、音楽や動画と同じ「再生」扱いにする。
+function silentWav() {
+  const samples = 8000;  // 1秒の無音 (8kHz・16bit・モノラル)
+  const view = new DataView(new ArrayBuffer(44 + samples * 2));
+  const text = (at, value) => [...value].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, 'RIFF'); view.setUint32(4, 36 + samples * 2, true); text(8, 'WAVE');
+  text(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, 8000, true); view.setUint32(28, 16000, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, 'data'); view.setUint32(40, samples * 2, true);
+  return URL.createObjectURL(new Blob([view], { type: 'audio/wav' }));
+}
+const keeper = new Audio(silentWav());
+keeper.loop = true;
+
+function setAudioType(type) {
+  try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) { /* 未対応の端末では何もしない */ }
+}
+
+function soundOn() {  // ボタンを押した直後に呼ぶ
+  setAudioType('playback');
+  keeper.play().catch(() => { /* 鳴らせなくても読み上げは試す */ });
+}
+
+function soundOff() {  // 他のアプリの音を邪魔しないように戻す
+  keeper.pause();
+  setAudioType('auto');
+}
+
 // ==================== 読み上げ ====================
 function japaneseVoices() {
   return synth.getVoices().filter(v => v.lang.replace('_', '-').toLowerCase().startsWith('ja'));
@@ -232,6 +261,8 @@ function play() {
   if (index >= lines.length) index = 0;
   playing = true;
   message('');
+  soundOn();
+  if (synth.paused) synth.resume();
   speakCurrent();   // iPhoneはボタンを押した直後に呼ぶ必要がある
   keepAwake();
 }
@@ -240,6 +271,7 @@ function pause(note) {
   playing = false;
   session += 1;
   synth.cancel();
+  soundOff();
   releaseAwake();
   message(note);
   render();
@@ -248,6 +280,7 @@ function pause(note) {
 function finish() {
   playing = false;
   index = 0;
+  soundOff();
   releaseAwake();
   render('最後まで読み終わりました。');
 }
