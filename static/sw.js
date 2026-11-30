@@ -1,6 +1,5 @@
-const CACHE_NAME = 'crypto-bot-v1';
+const CACHE_NAME = 'crypto-bot-v2';
 const PRECACHE = [
-  '/analysis',
   '/static/manifest.json',
   '/static/icon-192.png',
 ];
@@ -25,14 +24,16 @@ self.addEventListener('activate', e => {
 
 // ネットワーク優先、失敗時キャッシュ
 self.addEventListener('fetch', e => {
-  // API呼び出しはキャッシュしない
-  if (e.request.method !== 'GET' || e.request.url.includes('/api/')) return;
+  // 静的ファイルだけをキャッシュする (ログインが必要な画面やAPIは保存しない)
+  if (e.request.method !== 'GET' || !new URL(e.request.url).pathname.startsWith('/static/')) return;
 
   e.respondWith(
     fetch(e.request)
       .then(resp => {
-        const clone = resp.clone();
-        caches.open(CACHE_NAME).then(cache => cache.put(e.request, clone));
+        if (resp.ok) {
+          const clone = resp.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(e.request, clone));
+        }
         return resp;
       })
       .catch(() => caches.match(e.request))

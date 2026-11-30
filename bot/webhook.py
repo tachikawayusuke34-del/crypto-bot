@@ -14,6 +14,7 @@ import logging
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from auth import check_webhook_secret
 from bot.demo_trader import place_demo_order
 
 logger = logging.getLogger("bot")
@@ -26,12 +27,24 @@ async def tradingview_webhook(request: Request):
     """TradingViewからのWebhookを受信してデモ注文を出す。
 
     受信フォーマット:
-        {"symbol": "BTC", "action": "buy", "price": 83000}
+        {"secret": "<WEBHOOK_SECRET>", "symbol": "BTC", "action": "buy", "price": 83000}
+
+    secret が環境変数 WEBHOOK_SECRET と一致しないリクエストは拒否する。
     """
     try:
         body = await request.json()
     except Exception:
         return JSONResponse({"error": "invalid JSON"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "invalid JSON"}, status_code=400)
+
+    # 合言葉はここで取り出し、ログには残さない
+    authorized = check_webhook_secret(body.pop("secret", None))
+    if authorized is None:
+        return JSONResponse({"error": "webhook is disabled"}, status_code=503)
+    if not authorized:
+        logger.warning("Webhook拒否: 合言葉が一致しません")
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
 
     symbol = body.get("symbol")
     action = body.get("action")

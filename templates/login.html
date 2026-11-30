@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ログイン - Crypto Bot</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 18vh 1.25rem 0; background: #0e1117; color: #e0e0e0;
+         font-family: system-ui, sans-serif; }
+  main { max-width: 20rem; margin: 0 auto; }
+  h1 { font-size: 1.2rem; margin: 0 0 1.5rem; }
+  label { display: block; font-size: 0.85rem; margin-bottom: 0.4rem; }
+  input, button { width: 100%; font-size: 1rem; padding: 0.7rem; border-radius: 0; }
+  input { background: #171c28; color: #fff; border: 1px solid #3a4258; }
+  input:focus-visible, button:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 0; }
+  button { margin-top: 1rem; background: #e0e0e0; color: #0e1117; border: 0; cursor: pointer; }
+  .error { color: #ef4444; font-size: 0.85rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Crypto Bot</h1>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="/login">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label for="password">パスワード</label>
+    <input type="password" id="password" name="password" autocomplete="current-password" required autofocus>
+    <button type="submit">ログイン</button>
+  </form>
+</main>
+</body>
+</html>
