@@ -4,6 +4,11 @@
     対象期間: {{ result.data_start }} 〜 {{ result.data_end }}（{{ result.data_days }}日）/
     手数料と滑り: 片道 {{ result.cost_rate_pct }}%（合計 {{ result.total_cost }} USDT）/ 資金調達料は未反映
 </p>
+{% if result.data_days < result.requested_days - 1 %}
+<p class="negative" style="font-size:0.85rem; margin:0.4rem 0 0;">
+    指定した{{ result.requested_days }}日に対して、取得できたのは{{ result.data_days }}日分です。
+</p>
+{% endif %}
 
 <!-- Metrics -->
 <div class="metric-grid" style="margin-top:1rem;">

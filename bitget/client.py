@@ -1,8 +1,17 @@
+import asyncio
+import logging
 import httpx
 import time
 from db import get_cached_ohlcv, save_ohlcv, get_cached_funding_rates, save_funding_rates
 
 BASE_URL = "https://api.bitget.com"
+RETRY_WAITS = (0.5, 1.0, 2.0)  # 取得に失敗したときの再試行までの秒数
+
+logger = logging.getLogger(__name__)
+
+
+class CandleFetchError(RuntimeError):
+    """再試行してもローソク足を取得できなかった。"""
 
 SYMBOLS = {
     "BTC": "BTCUSDT",
@@ -41,6 +50,32 @@ def _cache_covers(cached: list[dict], start_ts: int, end_ts: int, step: int) -> 
     )
 
 
+async def _request_candles(client, endpoint: str, params: dict) -> tuple[list, str | None]:
+    """1ページ分を取得する。(行, エラー内容)。一時的な失敗は再試行する。
+
+    history-candles は空の応答も再試行する。candles の空は
+    「取得できる期間を超えた」という通常の応答なので、そのまま返す。
+    """
+    for wait in (*RETRY_WAITS, None):
+        rows, error = [], None
+        try:
+            resp = await client.get(f"{BASE_URL}/api/v2/mix/market/{endpoint}", params=params)
+            if resp.status_code != 200:
+                error = f"HTTP {resp.status_code}"
+            else:
+                data = resp.json()
+                if data.get("code") == "00000":
+                    rows = data.get("data") or []
+                else:
+                    error = f"code {data.get('code')} {data.get('msg', '')}".strip()
+        except (httpx.HTTPError, ValueError) as e:
+            error = type(e).__name__
+        done = rows or (error is None and endpoint == "candles")
+        if done or wait is None:
+            return rows, error
+        await asyncio.sleep(wait)
+
+
 async def fetch_ohlcv(
     symbol: str, granularity: str = "1h", start_ts: int | None = None, end_ts: int | None = None
 ) -> list[dict]:
@@ -48,6 +83,7 @@ async def fetch_ohlcv(
 
     形成中の足は返さない。直近の足は candles、それより古い足は
     history-candles から取得する (candles は取得できる期間に上限がある)。
+    途中で取得に失敗した場合は、短い期間のデータを返さず CandleFetchError にする。
     """
     bitget_symbol = SYMBOLS.get(symbol, symbol)
     bitget_gran = GRANULARITY_MAP.get(granularity, granularity)
@@ -79,10 +115,7 @@ async def fetch_ohlcv(
                 "endTime": str(current_end),
                 "limit": "200",
             }
-            resp = await client.get(f"{BASE_URL}/api/v2/mix/market/{endpoint}", params=params)
-            # 古い期間は candles が空かエラーになるので history-candles に切り替える
-            data = resp.json() if resp.status_code == 200 else {}
-            rows = data.get("data") if data.get("code") == "00000" else None
+            rows, error = await _request_candles(client, endpoint, params)
             candles = [
                 {
                     "ts": int(c[0]),
@@ -92,16 +125,18 @@ async def fetch_ohlcv(
                     "close": float(c[4]),
                     "volume": float(c[5]),
                 }
-                for c in (rows or [])
+                for c in rows
                 if int(c[0]) <= current_end
             ]
 
             if not candles:
+                # 古い期間は candles が空かエラーになるので history-candles に切り替える
                 if endpoint == "candles":
                     endpoint = "history-candles"
                     continue
-                if not all_candles:
-                    resp.raise_for_status()
+                if error:
+                    raise CandleFetchError(f"{endpoint}: {error}")
+                logger.warning("これより古い足がありません: %s %s endTime=%s", symbol, granularity, current_end)
                 break
 
             all_candles.extend(candles)

@@ -1,3 +1,4 @@
+from html import escape
 import json
 import logging
 import time
@@ -12,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from db import init_db
-from bitget.client import fetch_ohlcv, fetch_funding_rate
+from bitget.client import CandleFetchError, fetch_ohlcv, fetch_funding_rate
 from strategies.ma_cross import MACrossStrategy
 from strategies.rsi_reversal import RSIReversalStrategy
 from strategies.bollinger import BollingerStrategy
@@ -440,7 +441,13 @@ async def do_backtest(request: Request):
     start_ts = end_ts - days * 24 * 60 * 60 * 1000
 
     # Fetch data
-    candles = await fetch_ohlcv(symbol, granularity, start_ts, end_ts)
+    try:
+        candles = await fetch_ohlcv(symbol, granularity, start_ts, end_ts)
+    except CandleFetchError as e:
+        return HTMLResponse(
+            "<p>取引所からのデータ取得に失敗しました。少し待って、もう一度実行してください。"
+            f"<br><small>{escape(str(e))}</small></p>"
+        )
     if not candles:
         return HTMLResponse("<p>データを取得できませんでした</p>")
 
@@ -469,6 +476,7 @@ async def do_backtest(request: Request):
     result["data_start"] = datetime.fromtimestamp(candles[0]["ts"] / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
     result["data_end"] = datetime.fromtimestamp(candles[-1]["ts"] / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
     result["data_days"] = round((candles[-1]["ts"] - candles[0]["ts"]) / 86_400_000)
+    result["requested_days"] = days
 
     # Format trade timestamps
     for t in result["trades"]:
