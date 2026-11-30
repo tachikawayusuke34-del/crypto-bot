@@ -1,0 +1,47 @@
+<div class="entry-card">
+  <h4 style="margin:0; font-size:0.95rem; color:#fff;">エントリー注文: <span id="entry-symbol-label"></span></h4>
+  <p class="hint">デモの記録です。取引所へは発注しません。銘柄は上の選択欄で変えます。</p>
+  <form id="entry-form" onsubmit="return false">
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.4rem;">
+      <label>方向
+        <select name="direction">
+          <option value="LONG">LONG</option>
+          <option value="SHORT">SHORT</option>
+        </select>
+      </label>
+      <label>レバレッジ
+        <input type="number" name="leverage" value="10" min="1" max="20" required>
+      </label>
+      <label>エントリー価格
+        <input type="number" name="entry_price" step="any" required>
+      </label>
+      <label>ストップロス
+        <input type="number" name="sl" step="any" required>
+      </label>
+      <label>TP1 (部分利確)
+        <input type="number" name="tp1" step="any" required>
+      </label>
+      <label>TP2 (最終)
+        <input type="number" name="tp2" step="any">
+      </label>
+    </div>
+    <input type="hidden" name="symbol" value="BTC">
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:0.4rem; margin-top:0.5rem;">
+      <button type="button" class="gen-btn" onclick="submitLimitOrder()"
+              style="background:#3b82f6; border-color:#3b82f6;">指値注文</button>
+      <button type="button" class="gen-btn" onclick="submitMarketEntry()"
+              style="background:#22c55e; border-color:#22c55e;">成行エントリー</button>
+    </div>
+  </form>
+  <div id="entry-confirm-result"></div>
+</div>
+
+<div id="pending-orders-panel" style="margin-top:0.75rem;">
+  <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:0.4rem;">
+    <h4 style="margin:0; font-size:0.95rem; color:#fff;">待機中の指値注文</h4>
+    <button class="gen-btn outline" style="font-size:0.72rem; padding:0.2rem 0.5rem;" onclick="loadOrders()">更新</button>
+  </div>
+  <div id="orders-list">
+    <p style="opacity:0.4; text-align:center; font-size:0.82rem;">読み込み中...</p>
+  </div>
+</div>

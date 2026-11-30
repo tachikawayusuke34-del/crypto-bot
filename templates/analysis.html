@@ -13,7 +13,6 @@
 <link rel="apple-touch-icon" href="/static/icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.min.css">
 <script src="/static/auth.js"></script>
-<script src="https://unpkg.com/htmx.org@2.0.4"></script>
 <style>
   :root { --pico-font-size: 15px; }
   * { box-sizing: border-box; }
@@ -55,16 +54,18 @@
     background: #131722;
   }
 
-  /* 考察パネル */
+  /* 情報パネル */
   .insight-panel {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     min-height: 0;
     overflow: hidden;
     background: #171c28;
     border-left: 1px solid #1e2433;
     padding: 0.6rem 0.75rem;
   }
+  [hidden] { display: none !important; }
 
   /* コントロール */
   .controls-bar {
@@ -96,47 +97,112 @@
     flex-shrink: 0;
   }
   .tab-btn {
-    padding: 0.5rem 1rem;
-    font-size: 0.88rem;
+    flex: 1;
+    margin: 0 0 -2px;
+    padding: 0.5rem 0.1rem;
+    font-size: 0.8rem;
     font-weight: 600;
+    white-space: nowrap;
     background: transparent;
     border: none;
-    color: #778;
-    cursor: pointer;
     border-bottom: 2px solid transparent;
-    margin-bottom: -2px;
+    border-radius: 0;
+    color: #889;
+    cursor: pointer;
     transition: all 0.15s;
   }
   .tab-btn:hover { color: var(--pico-primary); }
+  .tab-btn:focus:not(:focus-visible) { box-shadow: none; }
   .tab-btn.active {
     color: var(--pico-primary);
     border-bottom-color: var(--pico-primary);
   }
 
-  /* 考察コンテンツ */
+  /* タブの中身 */
   .tab-content {
     flex: 1;
+    min-height: 0;
     overflow-y: auto;
     padding: 0.6rem 0.2rem;
-    font-size: 16px;
-    line-height: 1.8;
+    font-size: 14px;
+    line-height: 1.6;
     color: #dde;
+    overflow-wrap: anywhere;
   }
   .tab-content::-webkit-scrollbar { width: 6px; }
   .tab-content::-webkit-scrollbar-track { background: transparent; }
   .tab-content::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
-  .tab-content h1 { font-size: 1.3rem; margin: 1rem 0 0.5rem; color: #fff; }
-  .tab-content h2 { font-size: 1.15rem; margin: 1rem 0 0.4rem; color: #fff; }
-  .tab-content h3 { font-size: 1.05rem; margin: 0.8rem 0 0.3rem; color: #f0f0f0; }
-  .tab-content p { margin: 0.4rem 0; }
-  .tab-content ul, .tab-content ol { margin: 0.3rem 0; padding-left: 1.4rem; }
-  .tab-content li { margin: 0.25rem 0; }
-  .tab-content pre { font-size: 14px; overflow-x: auto; background: #1a2030; padding: 0.6rem; border-radius: 6px; }
-  .tab-content code { font-size: 14px; }
-  .tab-content strong { color: #fff; }
+  .tab-content h3 { font-size: 1rem; margin: 0 0 0.4rem; color: #fff; }
+  .tab-content h4 { font-size: 0.9rem; margin: 0.7rem 0 0.3rem; color: #f0f0f0; }
+  .tab-content p { margin: 0.3rem 0; font-size: inherit; }
+  .tab-content small { font-size: 0.78rem; color: #99a; }
+  .stamp { font-size: 0.75rem; color: #889; text-align: right; margin-bottom: 0.4rem; }
+  .card { background: #1e2433; border-radius: 8px; padding: 0.7rem; margin: 0 0 0.6rem; }
+  .card h4:first-child { margin-top: 0; }
+  .card.today { border: 1px solid #ef4444; }
+  .tab-content .hint { font-size: 0.76rem; color: #99a; }
+  .tab-content .warn, .tab-content small.warn { color: #f59e0b; font-size: 0.8rem; }
+  .tab-content .empty { opacity: 0.6; }
+  .up { color: #22c55e !important; }
+  .down { color: #ef4444 !important; }
 
-  /* 生成ボタン */
+  /* 市況 */
+  .fng { display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap; }
+  .fng-value { font-size: 2rem; font-weight: 700; color: #fff; line-height: 1.2; }
+  .fng-label { font-weight: 600; }
+  .funding { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 0.4rem; }
+  .funding div { display: flex; flex-direction: column; background: #171c28; border-radius: 6px; padding: 0.35rem 0.3rem; }
+  .funding strong { font-size: 0.78rem; white-space: nowrap; }
+  .tab-content table.data { width: 100%; margin: 0; border-collapse: collapse; }
+  .tab-content table.data td { padding: 0.3rem 0.2rem; background: transparent; border-bottom: 1px solid #2a3040; font-size: 0.82rem; }
+  .tab-content table.data td.num { text-align: right; white-space: nowrap; }
+  .tab-content table.data td.date { text-align: right; color: #889; font-size: 0.72rem; white-space: nowrap; }
+  .tab-content table.data a { color: #dde; text-decoration: none; }
+  .widget-box { margin-bottom: 0.6rem; min-height: 40px; }
+  .widget-credit { font-size: 0.72rem; text-align: right; margin: -0.3rem 0 0.6rem; }
+
+  /* ニュース */
+  .chips { display: flex; gap: 0.3rem; flex-wrap: wrap; margin-bottom: 0.4rem; }
+  .chip { margin: 0; width: auto; padding: 0.2rem 0.7rem; font-size: 0.78rem; border-radius: 999px; background: transparent; border: 1px solid #3a4256; color: #aab; }
+  .chip.active { background: var(--pico-primary); border-color: var(--pico-primary); color: #fff; }
+  .news-item { margin: 0; padding: 0.55rem 0.1rem; border-radius: 0; background: transparent; box-shadow: none; border-bottom: 1px solid #2a3040; }
+  .news-meta { display: flex; gap: 0.5rem; font-size: 0.72rem; color: #889; }
+  .news-meta .source { color: #7ab; font-weight: 600; }
+  .news-meta .lang { border: 1px solid #3a4256; border-radius: 3px; padding: 0 0.25rem; }
+  .news-item a { text-decoration: none; font-weight: 600; color: #e8eaf0; }
+  .tab-content .news-item p { font-size: 0.78rem; color: #99a; margin: 0.15rem 0 0; }
+  .tab-content details { margin: 0.6rem 0; }
+  .tab-content summary { font-size: 0.85rem; cursor: pointer; }
+
+  /* 経済指標 */
+  .cal-row { display: grid; grid-template-columns: 3.4rem 1fr; gap: 0.4rem; padding: 0.3rem 0; border-top: 1px solid #2a3040; }
+  .cal-row.past { opacity: 0.5; }
+  .cal-time { font-variant-numeric: tabular-nums; color: #aab; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 0.35rem; background: #f59e0b; }
+  .dot.high { background: #ef4444; }
+
+  /* トレーダー */
+  .trader-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+  .trader-head h3 { margin: 0; }
+  .tag { font-size: 0.72rem; color: #7ab; border: 1px solid #35506a; border-radius: 4px; padding: 0 0.35rem; }
+  .stance-badge { font-size: 0.75rem; font-weight: 700; border-radius: 4px; padding: 0 0.45rem; margin-left: auto; }
+  .stance-badge.bull { background: #22c55e30; color: #22c55e; }
+  .stance-badge.neutral { background: #94a3b830; color: #cbd5e1; }
+  .stance-badge.bear { background: #ef444430; color: #ef4444; }
+  .trader-links { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+  .trader-links a { font-size: 0.78rem; border: 1px solid #3a4256; border-radius: 6px; padding: 0.2rem 0.6rem; text-decoration: none; }
+  .tab-content ul.posts { padding: 0; margin: 0; }
+  .tab-content ul.posts li { list-style: none; margin: 0; padding: 0.35rem 0; border-top: 1px solid #2a3040; }
+  .posts a { text-decoration: none; color: #e8eaf0; font-weight: 600; display: block; }
+  .tab-content ul.posts p { font-size: 0.78rem; color: #99a; margin: 0.1rem 0 0; }
+  .video { position: relative; aspect-ratio: 16 / 9; }
+  .video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 6px; }
+  .memo select, .memo textarea { font-size: 0.85rem; margin: 0.3rem 0 0; }
+  .tab-content small.memo-date { display: block; margin-top: 0.3rem; }
+
+  /* ボタン */
   .gen-btn {
+    width: auto;
     padding: 0.4rem 1.2rem;
     font-size: 0.88rem;
     margin: 0;
@@ -144,9 +210,6 @@
     border-radius: 6px;
     cursor: pointer;
   }
-  .gen-btn .spinner { width: 0.85rem; height: 0.85rem; }
-  .htmx-indicator { display: none; }
-  .htmx-request .htmx-indicator { display: inline-block; }
   .spinner {
     display: inline-block;
     width: 1rem; height: 1rem;
@@ -156,6 +219,7 @@
     animation: spin 0.6s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .loading { text-align: center; margin-top: 2rem; opacity: 0.7; }
 
   /* 経済指標バッジ */
   .event-badge {
@@ -167,45 +231,21 @@
     margin: 0.1rem;
   }
   .event-today { background: #ef4444; color: #fff; animation: pulse 2s infinite; }
-  .event-upcoming { background: #f59e0b33; color: #f59e0b; }
-  .event-high { border-left: 3px solid #ef4444; }
-  .event-medium { border-left: 3px solid #f59e0b; }
   @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.6} }
-
-  /* 経済指標ストリップ */
-  .event-strip { display:flex; gap:0.3rem; padding:0.3rem 0; flex-wrap:wrap; flex-shrink:0; }
+  .top-nav .event-badge { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* エントリー確認カード */
-  .entry-card { background:#1e2433; border-radius:8px; padding:0.85rem; margin-top:0.75rem; }
+  .entry-card { background:#1e2433; border-radius:8px; padding:0.85rem; }
   .entry-card label { font-size:0.9rem; margin-bottom:0.25rem; }
   .entry-card input, .entry-card select { padding:0.4rem 0.6rem; font-size:0.9rem; margin-bottom:0.35rem; }
 
-  /* 考察テキスト編集 */
-  .editable-content {
-    white-space: pre-wrap;
-    min-height: 200px;
-    outline: none;
-    padding: 0.75rem;
-    border-radius: 6px;
-    background: #1a2030;
-    font-size: 16px;
-    line-height: 1.8;
-    color: #dde;
-    transition: background 0.2s;
-  }
-  .editable-content:focus {
-    background: #1e2538;
-    box-shadow: inset 0 0 0 1px var(--pico-primary);
-  }
-
   /* 指値注文パネル */
-  #pending-orders-panel h4 { font-size: 0.92rem; }
   #orders-list input[type="number"] { margin-bottom: 0; }
 
   @media (max-width: 1024px) {
     .analysis-layout { grid-template-columns: 1fr; height: auto; }
     .chart-panel { height: 50vh; }
-    html, body { overflow: auto; }
+    html, body { height: auto; overflow: auto; }
   }
 </style>
 </head>
@@ -215,9 +255,7 @@
   <a href="/">Backtest</a>
   <a href="/bot">Dashboard</a>
   <a href="/analysis" class="active">Analysis</a>
-  {% if today_events %}
-  <span class="event-badge event-today">本日:{{ today_events[0].name }}</span>
-  {% endif %}
+  <span class="event-badge event-today" id="today-badge" hidden></span>
 </nav>
 
 <div class="analysis-layout">
@@ -226,7 +264,7 @@
     <div id="tradingview-widget" style="width:100%;height:100%;"></div>
   </div>
 
-  <!-- 右40%: 考察パネル -->
+  <!-- 右40%: 相場情報パネル -->
   <div class="insight-panel">
     <div class="controls-bar">
       <select id="sel-symbol" onchange="updateChart()">
@@ -239,35 +277,54 @@
         <option value="{{ tf.value }}">{{ tf.label }}</option>
         {% endfor %}
       </select>
-      <button class="gen-btn" id="btn-generate" onclick="doGenerate()">
-        考察を生成
-        <span id="gen-loading" style="display:none;"><span class="spinner"></span></span>
-      </button>
+      <button class="gen-btn outline" id="btn-refresh" onclick="refreshTab()">更新</button>
     </div>
-
-    {% if upcoming_events %}
-    <div class="event-strip">
-      {% for ev in upcoming_events[:5] %}
-      <span class="event-badge {{ 'event-today' if ev.days_until == 0 else 'event-upcoming' }} event-{{ ev.impact }}">
-        {% if ev.days_until == 0 %}本日{% elif ev.days_until == 1 %}明日{% else %}{{ ev.days_until }}日後{% endif %}
-        {{ ev.name[:12] }}
-      </span>
-      {% endfor %}
-    </div>
-    {% endif %}
 
     <div class="tabs">
-      <button class="tab-btn active" data-tab="technical" onclick="switchTab(this)">テクニカル</button>
-      <button class="tab-btn" data-tab="fundamental" onclick="switchTab(this)">ファンダ</button>
-      <button class="tab-btn" data-tab="economic" onclick="switchTab(this)">経済指標</button>
+      <button class="tab-btn active" data-tab="market" onclick="switchTab(this)">市況</button>
+      <button class="tab-btn" data-tab="news" onclick="switchTab(this)">ニュース</button>
+      <button class="tab-btn" data-tab="calendar" onclick="switchTab(this)">経済指標</button>
+      <button class="tab-btn" data-tab="traders" onclick="switchTab(this)">トレーダー</button>
       <button class="tab-btn" data-tab="entry" onclick="switchTab(this)">エントリー</button>
     </div>
-    <input type="hidden" id="sel-tab" name="tab" value="technical">
 
     <div class="tab-content" id="tab-body">
-      <p style="opacity:0.5; text-align:center; margin-top:3rem; font-size:16px;">
-        銘柄と時間足を選択して「考察を生成」を押してください
-      </p>
+      <div id="panel-market">
+        <h3>今の相場 (為替・株・金利・暗号資産)</h3>
+        <div class="widget-box" id="widget-quotes"></div>
+        <p class="widget-credit"><a href="https://jp.tradingview.com/" target="_blank" rel="noopener noreferrer">相場表の提供: TradingView</a></p>
+        <div id="info-market"></div>
+      </div>
+
+      <div id="panel-news" hidden>
+        <div class="chips">
+          <button class="chip active" data-cat="all" onclick="filterNews(this)">すべて</button>
+          <button class="chip" data-cat="crypto" onclick="filterNews(this)">暗号資産</button>
+          <button class="chip" data-cat="policy" onclick="filterNews(this)">金融政策</button>
+          <button class="chip" data-cat="world" onclick="filterNews(this)">世界情勢</button>
+        </div>
+        <details ontoggle="if (this.open) loadMarketNews()">
+          <summary>株・為替・債券など相場全般のニュース (TradingView提供)</summary>
+          <div class="widget-box" id="widget-news"></div>
+        </details>
+        <div id="info-news"></div>
+      </div>
+
+      <div id="panel-calendar" hidden>
+        <div id="info-calendar"></div>
+        <details ontoggle="if (this.open) loadWorldCalendar()">
+          <summary>各国の経済指標と結果 (TradingView提供)</summary>
+          <div class="widget-box" id="widget-calendar"></div>
+        </details>
+      </div>
+
+      <div id="panel-traders" hidden>
+        <div id="info-traders"></div>
+      </div>
+
+      <div id="panel-entry" hidden>
+        {% include "partials/entry_panel.html" %}
+      </div>
     </div>
   </div>
 </div>
@@ -277,6 +334,7 @@
 let tvWidget = null;
 
 function createChart() {
+  if (!window.TradingView) return;  // 読み込めなくても他の機能は使える
   const sym = document.getElementById('sel-symbol');
   const tf = document.getElementById('sel-timeframe');
   const tvSymbol = sym.options[sym.selectedIndex].dataset.tv;
@@ -302,82 +360,287 @@ function createChart() {
   });
 }
 
-function updateChart() { createChart(); }
+function updateChart() { updateEntrySymbol(); createChart(); }
 
-// 生成済みキャッシュ {tab: html}
-const cache = {};
-let currentController = null; // AbortController for in-flight request
+// ==================== タブと情報の読み込み ====================
+const INFO_TABS = ['market', 'news', 'calendar', 'traders'];
+const STALE_MS = 5 * 60 * 1000;
+const loadedAt = {};
+const loading = {};
+let activeTab = 'market';
 
 function switchTab(btn) {
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  const tab = btn.dataset.tab;
-  document.getElementById('sel-tab').value = tab;
-
-  // キャッシュがあれば即表示
-  if (cache[tab]) {
-    document.getElementById('tab-body').innerHTML = cache[tab];
-  } else {
-    // まだ生成してないタブは自動生成
-    doGenerate();
-  }
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b === btn));
+  activeTab = btn.dataset.tab;
+  [...INFO_TABS, 'entry'].forEach(t => {
+    document.getElementById('panel-' + t).hidden = t !== activeTab;
+  });
+  document.getElementById('tab-body').scrollTop = 0;
+  if (activeTab === 'entry') loadOrders();
+  else loadInfo(activeTab);
 }
 
-function doGenerate() {
-  // 前のリクエストをキャンセル
-  if (currentController) {
-    currentController.abort();
-    currentController = null;
+function refreshTab() {
+  if (activeTab === 'entry') loadOrders();
+  else loadInfo(activeTab, true);
+}
+
+function loadInfo(name, force) {
+  if (loading[name]) return;
+  if (!force && loadedAt[name] && Date.now() - loadedAt[name] < STALE_MS) return;
+  const box = document.getElementById('info-' + name);
+  loading[name] = true;
+  box.querySelectorAll('.load-error').forEach(el => el.remove());
+  if (!loadedAt[name]) {
+    box.innerHTML = '<div class="loading"><span class="spinner"></span><p>最新の情報を取得中...</p></div>';
+  } else {
+    box.style.opacity = 0.5;
   }
 
-  const symbol = document.getElementById('sel-symbol').value;
-  const timeframe = document.getElementById('sel-timeframe').value;
-  const tab = document.getElementById('sel-tab').value;
-  const btn = document.getElementById('btn-generate');
-  const loading = document.getElementById('gen-loading');
-  const target = document.getElementById('tab-body');
-
-  currentController = new AbortController();
-  const requestTab = tab; // クロージャで保持
-
-  btn.disabled = true;
-  loading.style.display = 'inline-block';
-
-  const msgs = {
-    technical: 'テクニカル分析を生成中...',
-    fundamental: 'ニュース取得＋ファンダ分析を生成中...（40秒ほどかかります）',
-    economic: '経済指標分析を生成中...',
-    entry: 'エントリー根拠を生成中...',
-  };
-  target.innerHTML = '<div style="text-align:center;margin-top:3rem;">' +
-    '<div class="spinner" style="width:2rem;height:2rem;margin:0 auto 1rem;border-width:3px;"></div>' +
-    '<p style="opacity:0.7;font-size:15px;">' + (msgs[tab] || '生成中...') + '</p></div>';
-
-  const body = new URLSearchParams({symbol, timeframe, tab});
-  fetch('/analysis/api/generate', {method: 'POST', body, signal: currentController.signal})
+  fetch('/analysis/api/info/' + name, { signal: AbortSignal.timeout(60000) })
     .then(r => {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.text();
     })
     .then(html => {
-      cache[requestTab] = html;
-      // 今のアクティブタブと一致する場合のみ表示
-      if (document.getElementById('sel-tab').value === requestTab) {
-        target.innerHTML = html;
-      }
+      box.innerHTML = html;
+      loadedAt[name] = Date.now();
+      if (name === 'news') applyNewsFilter();
+      if (name === 'calendar') showTodayBadge();
+      if (name === 'traders') restoreMemos();
     })
     .catch(err => {
-      if (err.name === 'AbortError') return; // キャンセルは無視
-      target.innerHTML = '<p style="color:#ef4444;text-align:center;margin-top:3rem;">エラー: ' + err.message + '</p>';
+      const msg = '<p class="warn load-error">読み込めませんでした (' + err.name + ')。「更新」を押してください。</p>';
+      if (loadedAt[name]) box.insertAdjacentHTML('afterbegin', msg);
+      else box.innerHTML = msg;
     })
     .finally(() => {
-      currentController = null;
-      btn.disabled = false;
-      loading.style.display = 'none';
+      loading[name] = false;
+      box.style.opacity = '';
     });
 }
 
+function showTodayBadge() {
+  const el = document.querySelector('#info-calendar [data-today]');
+  const names = el && el.dataset.today ? el.dataset.today.split(' / ') : [];
+  const badge = document.getElementById('today-badge');
+  badge.hidden = names.length === 0;
+  if (names.length) {
+    badge.textContent = '本日:' + names[0] + (names.length > 1 ? ' 他' + (names.length - 1) + '件' : '');
+  }
+}
+
+// ==================== ニュースの絞り込み ====================
+let newsCategory = 'all';
+
+function filterNews(chip) {
+  document.querySelectorAll('.chip[data-cat]').forEach(c => c.classList.toggle('active', c === chip));
+  newsCategory = chip.dataset.cat;
+  applyNewsFilter();
+}
+
+function applyNewsFilter() {
+  document.querySelectorAll('.news-item').forEach(el => {
+    el.hidden = newsCategory !== 'all' && el.dataset.cat !== newsCategory;
+  });
+}
+
+// ==================== TradingView の無料ウィジェット ====================
+function tvEmbed(id, file, config) {
+  const box = document.getElementById(id);
+  if (box.dataset.loaded) return;
+  box.dataset.loaded = '1';
+  const wrap = document.createElement('div');
+  wrap.className = 'tradingview-widget-container';
+  const inner = document.createElement('div');
+  inner.className = 'tradingview-widget-container__widget';
+  const script = document.createElement('script');
+  script.src = 'https://s3.tradingview.com/external-embedding/' + file;
+  script.async = true;
+  script.text = JSON.stringify(Object.assign({ colorTheme: 'dark', locale: 'ja', isTransparent: true, width: '100%' }, config));
+  wrap.append(inner, script);
+  box.append(wrap);
+}
+
+function loadQuotes() {
+  const group = (name, list) => ({ name, symbols: list.map(([n, d]) => ({ name: n, displayName: d })) });
+  tvEmbed('widget-quotes', 'embed-widget-market-quotes.js', {
+    height: 460,
+    showSymbolLogo: false,
+    symbolsGroups: [
+      group('為替', [['FX:USDJPY', 'ドル円'], ['FX:EURUSD', 'ユーロドル'], ['CAPITALCOM:DXY', 'ドル指数']]),
+      group('株価指数', [['FOREXCOM:SPXUSD', 'S&P500'], ['FOREXCOM:NSXUSD', 'ナスダック100'], ['FOREXCOM:DJI', 'NYダウ'], ['INDEX:NKY', '日経平均']]),
+      group('金利・商品', [['FRED:DGS10', '米10年債利回り'], ['OANDA:XAUUSD', '金'], ['OANDA:WTICOUSD', '原油']]),
+      group('暗号資産', [['BITSTAMP:BTCUSD', 'BTC'], ['BITSTAMP:ETHUSD', 'ETH'], ['BINANCE:DOGEUSDT', 'DOGE'], ['BINANCE:XRPUSDT', 'XRP']]),
+    ],
+  });
+}
+
+function loadMarketNews() {
+  tvEmbed('widget-news', 'embed-widget-timeline.js', { height: 500, feedMode: 'all_symbols', displayMode: 'regular' });
+}
+
+function loadWorldCalendar() {
+  tvEmbed('widget-calendar', 'embed-widget-events.js', {
+    height: 520, importanceFilter: '0,1', countryFilter: 'us,jp,eu,cn,gb',
+  });
+}
+
+function jumpToTrader(key) {
+  document.querySelector('[data-trader="' + key + '"]').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ==================== トレーダーのメモ (この端末にだけ保存) ====================
+const STANCES = { bull: '強気', neutral: '中立', bear: '弱気' };
+
+function readMemo(key) {
+  try { return JSON.parse(localStorage.getItem('trader-memo:' + key)) || {}; }
+  catch (e) { return {}; }
+}
+
+function showMemo(card, memo) {
+  const badge = card.querySelector('.stance-badge');
+  const label = STANCES[memo.stance];
+  badge.hidden = !label;
+  badge.className = 'stance-badge ' + (label ? memo.stance : '');
+  badge.textContent = label ? 'メモ: ' + label : '';
+  card.querySelector('.memo-date').textContent = memo.updated ? '最終更新 ' + memo.updated : '';
+}
+
+function restoreMemos() {
+  document.querySelectorAll('.trader').forEach(card => {
+    const memo = readMemo(card.dataset.trader);
+    const stance = card.querySelector('.memo-stance');
+    const text = card.querySelector('.memo-text');
+    stance.value = STANCES[memo.stance] ? memo.stance : '';
+    text.value = memo.text || '';
+    card.querySelector('.memo').open = Boolean(memo.text);
+    showMemo(card, memo);
+
+    const save = () => {
+      const next = { stance: stance.value, text: text.value, updated: new Date().toLocaleString('ja-JP') };
+      try {
+        localStorage.setItem('trader-memo:' + card.dataset.trader, JSON.stringify(next));
+        showMemo(card, next);
+      } catch (e) {
+        card.querySelector('.memo-date').textContent = 'このブラウザには保存できません';
+      }
+    };
+    stance.addEventListener('change', save);
+    text.addEventListener('input', save);
+  });
+}
+
+// ==================== エントリー・指値注文 ====================
+function updateEntrySymbol() {
+  const symbol = document.getElementById('sel-symbol').value;
+  document.querySelector('#entry-form [name=symbol]').value = symbol;
+  document.getElementById('entry-symbol-label').textContent = symbol + '/USDT';
+}
+
+function postOrder(url, body) {
+  return fetch(url, { method: 'POST', body }).then(r => {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.text();
+  });
+}
+
+function showEntryError(err) {
+  document.getElementById('entry-confirm-result').innerHTML =
+    '<p style="color:#ef4444;">エラー: ' + err.message + '</p>';
+}
+
+// 指値注文
+function submitLimitOrder() {
+  const form = document.getElementById('entry-form');
+  if (!form.reportValidity()) return;
+  const result = document.getElementById('entry-confirm-result');
+  result.innerHTML = '<p style="opacity:0.5;">指値注文を作成中...</p>';
+
+  postOrder('/analysis/api/limit-order', new URLSearchParams(new FormData(form)))
+    .then(html => {
+      document.getElementById('orders-list').innerHTML = html;
+      result.innerHTML = '<div style="padding:0.4rem 0.6rem; background:#3b82f620; color:#3b82f6; border-radius:6px; font-size:0.82rem;">指値注文を作成しました</div>';
+      setTimeout(() => { result.innerHTML = ''; }, 3000);
+    })
+    .catch(showEntryError);
+}
+
+// 成行エントリー
+function submitMarketEntry() {
+  const form = document.getElementById('entry-form');
+  if (!form.reportValidity()) return;
+  const fd = new FormData(form);
+  const result = document.getElementById('entry-confirm-result');
+  result.innerHTML = '<p style="opacity:0.5;">送信中...</p>';
+
+  postOrder('/analysis/api/confirm-entry', new URLSearchParams(fd))
+    .then(html => {
+      result.innerHTML = html;
+      sendEntryNotification(fd.get('symbol'), fd.get('direction'), fd.get('entry_price'));
+    })
+    .catch(showEntryError);
+}
+
+// 注文一覧読み込み
+function loadOrders() {
+  fetch('/analysis/api/limit-orders')
+    .then(r => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    })
+    .then(html => { document.getElementById('orders-list').innerHTML = html; })
+    .catch(() => {
+      document.getElementById('orders-list').innerHTML =
+        '<p style="color:#ef4444; font-size:0.82rem;">読み込みエラー</p>';
+    });
+}
+
+// 注文編集トグル
+function toggleEdit(id) {
+  const view = document.getElementById('view-' + id);
+  const edit = document.getElementById('edit-' + id);
+  if (view && edit) {
+    const isEditing = edit.style.display !== 'none';
+    view.style.display = isEditing ? '' : 'none';
+    edit.style.display = isEditing ? 'none' : '';
+  }
+}
+
+// 注文保存
+function saveOrder(e, id) {
+  e.preventDefault();
+  postOrder('/analysis/api/limit-order/' + id + '/update', new URLSearchParams(new FormData(e.target)))
+    .then(html => { document.getElementById('orders-list').innerHTML = html; })
+    .catch(err => { alert('保存エラー: ' + err.message); });
+}
+
+// 注文キャンセル
+function cancelOrder(id) {
+  if (!confirm('この注文をキャンセルしますか？')) return;
+  postOrder('/analysis/api/limit-order/' + id + '/cancel')
+    .then(html => { document.getElementById('orders-list').innerHTML = html; })
+    .catch(err => { alert('キャンセルエラー: ' + err.message); });
+}
+
+function sendEntryNotification(symbol, direction, price) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    new Notification('エントリー確定', {
+      body: symbol + ' ' + direction + ' @ ' + Number(price).toLocaleString() + ' USDT',
+      icon: '/static/icon-192.png',
+      tag: 'entry-' + Date.now(),
+    });
+  } catch (e) {
+    // スマホのブラウザはここで通知を出せない場合がある (サーバーからのPush通知は届く)
+  }
+}
+
+updateEntrySymbol();
 createChart();
+loadQuotes();
+loadInfo('market');
+loadInfo('calendar');  // 本日の指標バッジ用
 
 // ==================== PWA + Push通知 ====================
 async function initPWA() {

@@ -1,6 +1,7 @@
 """
 相場分析 API ルーター
 """
+import html
 import json
 import logging
 from pathlib import Path
@@ -9,19 +10,7 @@ from fastapi import APIRouter, Request, Form
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from .claude_client import generate_analysis, get_elite_signals_summary, fetch_current_price
-from .prompts import (
-    SYSTEM_PROMPT,
-    technical_prompt,
-    fundamental_prompt,
-    economic_prompt,
-    entry_prompt,
-)
-from .economic_calendar import (
-    get_upcoming_events, get_today_events, get_recent_results,
-    format_results_for_prompt, format_upcoming_for_prompt,
-)
-from .news_fetcher import fetch_news, format_news_for_prompt
+from . import market_info
 from .push import add_subscription, get_vapid_public_key, send_push_all
 from .limit_orders import (
     create_order, update_order, cancel_order,
@@ -58,86 +47,40 @@ TIMEFRAMES = [
 # ==================== ページ ====================
 @router.get("", response_class=HTMLResponse)
 async def analysis_page(request: Request):
-    today_events = get_today_events()
-    upcoming = get_upcoming_events(14)
     return templates.TemplateResponse("analysis.html", {
         "request": request,
         "symbols": SYMBOLS,
         "timeframes": TIMEFRAMES,
-        "today_events": today_events,
-        "upcoming_events": upcoming,
     })
 
 
-# ==================== 考察生成 API ====================
-@router.post("/api/generate", response_class=HTMLResponse)
-async def generate_tab(request: Request,
-                       symbol: str = Form("BTC"),
-                       tab: str = Form("technical"),
-                       timeframe: str = Form("60")):
-    """指定タブの考察をClaude APIで生成"""
-    sym_info = SYMBOLS.get(symbol, SYMBOLS["BTC"])
-    elite = get_elite_signals_summary(sym_info["filter"])
+# ==================== 相場情報 (公開情報のみ・API料金なし) ====================
+# 外部取得で待つため def にして、別スレッドで実行させる
+@router.get("/api/info/market", response_class=HTMLResponse)
+def info_market(request: Request):
+    return templates.TemplateResponse("partials/info_market.html", {
+        "request": request, **market_info.get_market(),
+    })
 
-    tf_label = next((t["label"] for t in TIMEFRAMES if t["value"] == timeframe), "1時間足")
 
-    if tab == "technical":
-        prompt = technical_prompt(symbol, tf_label, elite)
-    elif tab == "fundamental":
-        # ニュースを並列取得してプロンプトに含める
-        import asyncio
-        loop = asyncio.get_event_loop()
-        macro_items = await loop.run_in_executor(None, fetch_news, "macro", 4)
-        crypto_items = await loop.run_in_executor(None, fetch_news, "crypto", 4)
-        macro_text = format_news_for_prompt(macro_items, max_chars=2000)
-        crypto_text = format_news_for_prompt(crypto_items, max_chars=2000)
-        prompt = fundamental_prompt(symbol, elite,
-                                    macro_news=macro_text, crypto_news=crypto_text)
-    elif tab == "economic":
-        import asyncio
-        upcoming = await asyncio.get_event_loop().run_in_executor(
-            None, get_upcoming_events, 14
-        )
-        today = await asyncio.get_event_loop().run_in_executor(
-            None, get_today_events
-        )
-        upcoming_str = format_upcoming_for_prompt(upcoming)
-        today_str = "\n".join(
-            f"- {e['name']}: {e.get('description', '')} 予想: {e.get('forecast', 'N/A')} / 前回: {e.get('previous', 'N/A')}"
-            for e in today
-        ) or ""
-        # 直近の発表済み結果を取得
-        recent_results = await asyncio.get_event_loop().run_in_executor(
-            None, get_recent_results, 14
-        )
-        results_str = format_results_for_prompt(recent_results)
-        # リアルタイム価格取得
-        price_data = await asyncio.get_event_loop().run_in_executor(
-            None, fetch_current_price, symbol
-        )
-        prompt = economic_prompt(symbol, upcoming_str, today_str,
-                                 price_data=price_data, recent_results=results_str)
-    elif tab == "entry":
-        prompt = entry_prompt(symbol, "(テクニカル分析を参照)", "(ファンダメンタル分析を参照)",
-                              "(経済指標分析を参照)", elite)
-    else:
-        return HTMLResponse("<p>不明なタブ</p>")
+@router.get("/api/info/news", response_class=HTMLResponse)
+def info_news(request: Request):
+    return templates.TemplateResponse("partials/info_news.html", {
+        "request": request, **market_info.get_news(),
+    })
 
-    content = await generate_analysis(SYSTEM_PROMPT, prompt)
 
-    # エントリータブの場合はJSONを抽出してチャート連携用に保存
-    entry_data = None
-    if tab == "entry":
-        entry_data = _extract_entry_json(content, symbol)
+@router.get("/api/info/calendar", response_class=HTMLResponse)
+def info_calendar(request: Request):
+    return templates.TemplateResponse("partials/info_calendar.html", {
+        "request": request, **market_info.get_calendar(),
+    })
 
-    return templates.TemplateResponse("partials/analysis_tab.html", {
-        "request": request,
-        "tab": tab,
-        "symbol": symbol,
-        "timeframe": timeframe,
-        "content": content,
-        "entry_data": json.dumps(entry_data) if entry_data else "null",
-        "today_events": get_today_events() if tab == "economic" else [],
+
+@router.get("/api/info/traders", response_class=HTMLResponse)
+def info_traders(request: Request):
+    return templates.TemplateResponse("partials/info_traders.html", {
+        "request": request, "traders": market_info.get_traders(),
     })
 
 
@@ -189,6 +132,7 @@ async def confirm_entry(request: Request,
         f"entry-{symbol}-{datetime.now().strftime('%H%M%S')}",
     )
 
+    symbol, direction = html.escape(symbol), html.escape(direction)
     return HTMLResponse(f"""
     <div class="entry-confirmed" style="padding:1rem; background:var(--pico-card-background-color); border-radius:8px; border-left:4px solid #22c55e;">
         <strong style="color:#22c55e;">エントリー確定</strong>
@@ -295,18 +239,3 @@ async def check_orders():
     import asyncio
     filled = await asyncio.get_event_loop().run_in_executor(None, check_and_fill_orders)
     return {"filled": len(filled), "orders": filled}
-
-
-# ==================== ヘルパー ====================
-def _extract_entry_json(content: str, symbol: str) -> dict | None:
-    """Claudeの応答からJSONブロックを抽出"""
-    import re
-    match = re.search(r"```json\s*(\{.*?\})\s*```", content, re.DOTALL)
-    if match:
-        try:
-            data = json.loads(match.group(1))
-            data["symbol"] = symbol
-            return data
-        except json.JSONDecodeError:
-            pass
-    return None

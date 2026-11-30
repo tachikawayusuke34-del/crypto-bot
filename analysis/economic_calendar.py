@@ -171,16 +171,20 @@ def fetch_ff_calendar() -> list[dict]:
 
         # 日付パース
         event_date = ""
+        event_datetime = ""  # 時差つき (画面で日本時間に直すため)
         raw_date = item.get("date", "")
         if raw_date:
             try:
                 dt = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
                 event_date = dt.strftime("%Y-%m-%d %H:%M")
+                if dt.tzinfo:
+                    event_datetime = dt.isoformat()
             except (ValueError, TypeError):
                 event_date = raw_date[:16]
 
         events.append({
             "date": event_date,
+            "datetime": event_datetime,
             "name": name,
             "actual": actual,
             "forecast": forecast,

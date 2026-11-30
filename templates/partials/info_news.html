@@ -1,0 +1,17 @@
+<div class="stamp">取得 {{ fetched }} (日本時間)</div>
+{% if failed %}<p class="warn">取得できなかった情報源: {{ failed | join('、') }}</p>{% endif %}
+{% if stale %}<p class="warn">前回値を表示中: {{ stale | join('、') }}</p>{% endif %}
+
+{% for n in items %}
+<article class="news-item" data-cat="{{ n.cat }}">
+  <div class="news-meta">
+    <span class="source">{{ n.source }}</span>
+    {% if n.en %}<span class="lang">英語</span>{% endif %}
+    <span>{{ n.time }}</span>
+  </div>
+  <a href="{{ n.url }}" target="_blank" rel="noopener noreferrer" {% if n.en %}lang="en"{% endif %}>{{ n.title }}</a>
+  {% if n.summary %}<p {% if n.en %}lang="en"{% endif %}>{{ n.summary }}</p>{% endif %}
+</article>
+{% else %}
+<p class="empty">表示できるニュースがありません。</p>
+{% endfor %}

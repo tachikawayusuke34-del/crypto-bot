@@ -1,0 +1,53 @@
+<div class="stamp">取得 {{ fetched }} (日本時間)</div>
+
+<section class="card">
+  <h3>暗号資産の過熱感</h3>
+  {% if fng.data %}
+  <div class="fng">
+    <span class="fng-value">{{ fng.data.value }}</span>
+    <span class="fng-label">{{ fng.data.label }}</span>
+    {% if fng.data.previous is not none %}<small>前日 {{ fng.data.previous }}</small>{% endif %}
+    {% if fng.stale %}<small class="warn">前回値 ({{ fng.fetched }})</small>{% endif %}
+  </div>
+  <p class="hint">0に近いほど恐怖、100に近いほど強欲。出典:
+    <a href="https://alternative.me/crypto/fear-and-greed-index/" target="_blank" rel="noopener noreferrer">Alternative.me Fear &amp; Greed Index</a></p>
+  {% else %}
+  <p class="warn">恐怖・強欲指数を取得できません。</p>
+  {% endif %}
+
+  <h4>資金調達率 (Bitget・無期限先物)</h4>
+  <div class="funding">
+    {% for f in funding %}
+    <div>
+      <span>{{ f.symbol }}</span>
+      {% if f.data %}<strong class="{{ f.data.direction }}">{{ f.data.rate }}</strong>
+      {% if f.stale %}<small class="warn">前回値</small>{% endif %}
+      {% else %}<small class="warn">取得できません</small>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <p class="hint">プラスは買い方が売り方に、マイナスは売り方が買い方に支払う状態です。</p>
+</section>
+
+{% for g in groups %}
+<section class="card">
+  <h3>{{ g.title }}</h3>
+  <table class="data">
+    {% for row in g.rows %}
+    <tr>
+      <td><a href="https://fred.stlouisfed.org/series/{{ row.id }}" target="_blank" rel="noopener noreferrer">{{ row.name }}</a></td>
+      {% if row.data %}
+      <td class="num">{{ row.data.value }}</td>
+      <td class="num {{ row.data.direction }}">{{ row.data.change }}</td>
+      <td class="date">{{ row.data.as_of }}{% if row.stale %}<br><span class="warn">前回値</span>{% endif %}</td>
+      {% else %}
+      <td class="num warn" colspan="3">取得できません</td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="hint">{{ g.hint }}</p>
+</section>
+{% endfor %}
+
+<p class="hint">金利・経済・為替・株・原油の出典: FRED (米セントルイス連銀)。公式の公表値で、<strong>リアルタイムではありません</strong> (右端の日付時点)。増減は1つ前の値との比較です。</p>

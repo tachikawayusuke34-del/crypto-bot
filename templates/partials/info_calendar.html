@@ -1,0 +1,26 @@
+<div class="stamp" data-today="{{ today_names | join(' / ') }}">取得 {{ fetched }} (日本時間){% if stale %} <span class="warn">前回値</span>{% endif %}</div>
+<h3>今週の米国の主要指標 (日本時間)</h3>
+
+{% if not available %}
+<p class="warn">指標の一覧を取得できません。下の「各国の経済指標」を確認してください。</p>
+{% else %}
+{% for day in days %}
+<section class="card {{ 'today' if day.today }}">
+  <h4>{{ day.label }}{% if day.today %} <span class="event-badge event-today">本日</span>{% endif %}</h4>
+  {% for e in day.events %}
+  <div class="cal-row {{ 'past' if e.past }}">
+    <span class="cal-time">{{ e.time }}</span>
+    <div>
+      <div><span class="dot {{ e.impact }}"></span>{{ e.name }}</div>
+      <small>
+        {% if e.actual %}結果 {{ e.actual }} / {% endif %}予想 {{ e.forecast or '—' }} / 前回 {{ e.previous or '—' }}
+      </small>
+    </div>
+  </div>
+  {% endfor %}
+</section>
+{% else %}
+<p class="empty">今週の主要指標はありません。</p>
+{% endfor %}
+<p class="hint">出典: ForexFactory。赤は重要度の高い指標、薄い表示は発表時刻を過ぎたものです。結果の数値がない場合は、下の「各国の経済指標」で確認できます。</p>
+{% endif %}

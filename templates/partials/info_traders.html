@@ -1,0 +1,60 @@
+<div class="chips">
+  {% for t in traders %}
+  <button type="button" class="chip" onclick="jumpToTrader('{{ t.key }}')">{{ t.name }}</button>
+  {% endfor %}
+</div>
+
+{% for t in traders %}
+<section class="card trader" data-trader="{{ t.key }}">
+  <div class="trader-head">
+    <h3>{{ t.name }}</h3>
+    <span class="tag">{{ t.tag }}</span>
+    <span class="stance-badge" hidden></span>
+  </div>
+  <p class="about">{{ t.about }}</p>
+  <div class="trader-links">
+    {% for label, url in t.links %}
+    <a href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ label }}を開く</a>
+    {% endfor %}
+  </div>
+
+  {% if t.posts_title %}
+  <h4>{{ t.posts_title }}</h4>
+  {% if t.status == 'failed' %}
+  <p class="warn">取得できません。上のリンクから確認してください。</p>
+  {% else %}
+  {% if t.status == 'stale' %}<p class="warn">前回値を表示中 ({{ t.fetched }})</p>{% endif %}
+  <ul class="posts">
+    {% for p in t.posts[:3] %}
+    <li>
+      <a href="{{ p.url }}" target="_blank" rel="noopener noreferrer">{{ p.title }}</a>
+      <small>{% if p.source %}{{ p.source }} {% endif %}{{ p.time }}</small>
+      {% if p.summary %}<p>{{ p.summary }}</p>{% endif %}
+    </li>
+    {% else %}
+    <li class="empty">直近の取得ニュースには登場していません。</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% endif %}
+
+  {% if t.video %}
+  <h4>最新の動画 (YouTube)</h4>
+  <div class="video"><iframe src="{{ t.video }}" title="{{ t.name }} の動画" loading="lazy"
+       allow="encrypted-media; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+  {% endif %}
+
+  <details class="memo">
+    <summary>この人の目線をメモする</summary>
+    <select class="memo-stance" aria-label="目線">
+      <option value="">未設定</option>
+      <option value="bull">強気</option>
+      <option value="neutral">中立</option>
+      <option value="bear">弱気</option>
+    </select>
+    <textarea class="memo-text" rows="3" maxlength="2000" placeholder="根拠や注目している価格帯など"></textarea>
+    <small class="memo-date"></small>
+  </details>
+</section>
+{% endfor %}
+<p class="hint">目線は自動では判定しません。本人の発信を読んで、自分でメモしてください。メモはこの端末のブラウザにだけ保存されます。発信内容は投資の成果を保証するものではありません。</p>
