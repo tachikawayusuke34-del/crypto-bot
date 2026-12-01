@@ -19,7 +19,13 @@ logger = logging.getLogger("analysis")
 
 COINS = [("BTC", "ビットコイン"), ("ETH", "イーサリアム"),
          ("DOGE", "ドージコイン"), ("XRP", "リップル")]
-NEWS_LIMITS = [("crypto", "暗号資産", 5), ("policy", "金融政策", 3), ("world", "世界情勢", 3)]
+# (分類, 名前, 件数, 話題の切り出し)
+NEWS_LIMITS = [
+    ("crypto", "暗号資産", 5, "まず、暗号資産の分野からです。"),
+    ("policy", "金融政策", 3, "続いて、金融政策の話題です。"),
+    ("world", "世界情勢", 3, "ここで、世界の情勢に目を向けます。"),
+]
+CONNECTORS = ["", "続いて、", "また、", "さらに、", "このほか、"]
 TRADER_NAMES = {"hayes": "アーサー・ヘイズ", "hiropi": "加藤宏幸",
                 "brandt": "ピーター・ブラント", "cowen": "ベンジャミン・コーウェン"}
 MARKET_SPEECH = {
@@ -70,6 +76,27 @@ def _split(line: str, limit: int = 100) -> list[str]:
     return [p for p in parts if p]
 
 
+def _pack(lines: list[str], limit: int = 100) -> list[str]:
+    """文をまとめて読み上げの単位にする。単位の切れ目は間が空くので、少なくする。
+
+    iPhoneで途中で切れないように、1つの単位は limit 文字までにする。
+    """
+    text = "".join(line if line.endswith("。") else f"{line}。" for line in lines if line)
+    chunks: list[str] = []
+    for sentence in re.findall(r"[^。]*。", text):
+        if chunks and len(chunks[-1]) + len(sentence) <= limit:
+            chunks[-1] += sentence
+        else:
+            chunks += _split(sentence, limit)
+    return chunks
+
+
+def _greeting(hour: int) -> str:
+    if 4 <= hour < 11:
+        return "おはようございます。"
+    return "こんにちは。" if 11 <= hour < 18 else "こんばんは。"
+
+
 def _date(day: str) -> str:
     return f"{int(day[5:7])}月{int(day[8:10])}日"
 
@@ -80,12 +107,17 @@ def _price(value: float) -> str:
     return f"{value:.2f}" if value >= 1 else f"{value:.4f}"
 
 
-def _percent_move(change: float) -> str:
-    if abs(change) < 0.5:
+def _direction(change: float) -> int:
+    """上昇=1 / 下落=-1 / ほぼ横ばい=0"""
+    return 0 if abs(change) < 0.5 else (1 if change > 0 else -1)
+
+
+def _moved(change: float) -> str:
+    if not _direction(change):
         sign = "プラス" if change > 0 else "マイナス" if change < 0 else ""
-        return f"ほぼ横ばいで、{sign}{abs(change):.1f}パーセントです"
+        return f"{sign}{abs(change):.1f}パーセントと、ほぼ横ばいです"
     word = "大きく" if abs(change) >= 5 else ""
-    return f"{abs(change):.1f}パーセントの{word}{'上昇' if change > 0 else '下落'}です"
+    return f"{abs(change):.1f}パーセント{word}{'上昇' if change > 0 else '下落'}しています"
 
 
 def _amount(text: str) -> str:
@@ -128,69 +160,104 @@ def _load_ticker(symbol: str) -> dict:
 
 
 def crypto_lines(market: dict) -> list[str]:
-    lines, moves, missing = [], [], []
+    coins, missing = [], []
     for symbol, name in COINS:
         result = _load_ticker(symbol)
         if result.data is None:
             missing.append(name)
-            continue
+        else:
+            coins.append((name, result))
+    lines = []
+    if coins:
+        moves = [_direction(r.data["change"]) for _, r in coins]
+        parts = [f"{word}が{moves.count(d)}つ"
+                 for d, word in ((1, "上昇"), (-1, "下落"), (0, "横ばい")) if d in moves]
+        lines.append(f"主な{len(coins)}銘柄を24時間前と比べると、{'、'.join(parts)}となっています。")
+    previous, contrasted = None, False
+    for name, result in coins:
         price, change = result.data["price"], result.data["change"]
+        direction = _direction(change)
+        if previous is None:
+            lead = f"{name}は"
+        elif direction == previous:
+            lead = f"{name}も同様に、"
+        else:
+            lead = f"{'そして' if contrasted else '一方、'}{name}は"
+            contrasted = True
         old = f"これは{result.fetched}に取得した値です。" if result.stale else ""
-        moves.append(change)
-        lines.append(f"{name}は{_price(price)}ドル。24時間で{_percent_move(change)}。{old}")
-    if moves:
-        up = sum(1 for m in moves if m >= 0.5)
-        down = sum(1 for m in moves if m <= -0.5)
-        lines.insert(0, f"主な{len(moves)}銘柄のうち、上昇が{up}、下落が{down}、"
-                        f"横ばいが{len(moves) - up - down}です。")
+        lines.append(f"{lead}{_price(price)}ドルで、{_moved(change)}。{old}")
+        previous = direction
     if missing:
-        lines.append(f"{'、'.join(missing)}の価格は取得できませんでした。")
+        lines.append(f"なお、{'、'.join(missing)}の価格は取得できませんでした。")
 
     fng = market.get("fng")
     if fng and fng.data:
-        previous = fng.data.get("previous")
-        before = f"前の日は{previous}でした。" if previous is not None else ""
-        lines.append(f"市場の過熱感を示す恐怖と強欲の指数は{fng.data['value']}で、"
-                     f"{fng.data['label']}です。{before}")
+        value, previous = fng.data["value"], fng.data.get("previous")
+        text = (f"市場の心理に目を向けますと、恐怖と強欲の指数は{value}で、"
+                f"{fng.data['label']}の水準です。")
+        if previous is not None:
+            if value == previous:
+                text += "前の日から変わっていません。"
+            else:
+                text += f"前の日の{previous}から{'上がりました' if value > previous else '下がりました'}。"
+        lines.append(text)
     btc = next((f for f in market.get("funding", []) if f["symbol"] == "BTC"), None)
     if btc and btc["data"]:
-        who = {"up": "買い方が支払う側です", "down": "売り方が支払う側です", "flat": "ゼロです"}
+        who = {"up": "で、買い方が支払う状態です", "down": "で、売り方が支払う状態です", "flat": "で、支払いはありません"}
         rate = btc["data"]["rate"].replace("+", "プラス").replace("-", "マイナス").replace("%", "パーセント")
-        lines.append(f"ビットコインの資金調達率は{rate}。{who[btc['data']['direction']]}。")
+        lines.append(f"また、ビットコインの資金調達率は{rate}{who[btc['data']['direction']]}。")
     return lines
 
 
 # ==================== 株・為替・金利 ====================
+MARKET_GROUPS = [
+    ("まず株式市場です。", ("SP500", "NASDAQCOM", "NIKKEI225", "VIXCLS")),
+    ("続いて為替です。", ("DEXJPUS",)),
+    ("金利はこのようになっています。", ("DGS10", "DGS2", "DFEDTARU")),
+    ("最後に原油です。", ("DCOILWTICO",)),
+]
+
+
+def _market_sentence(key: str, data: dict) -> str:
+    name, diff = MARKET_SPEECH[key], data["diff"]
+    if data["unit"] == "percent":
+        value = f"{data['number']:.2f}パーセント"
+        if diff is None:
+            return f"{name}は{value}です。"
+        if abs(diff) < 0.005:
+            return f"{name}は{value}で、前回から変わっていません。"
+        return f"{name}は{value}で、前回から{abs(diff):.2f}ポイント{'上がりました' if diff > 0 else '下がりました'}。"
+    unit = {"DEXJPUS": "円", "DCOILWTICO": "ドル"}.get(key, "")
+    number = data["number"]
+    value = (f"{number:,.0f}" if number >= 1000 else f"{number:.2f}") + unit
+    if diff is None:
+        return f"{name}は{value}です。"
+    if abs(diff) < 0.05:
+        return f"{name}は{value}で、前回とほぼ同じです。"
+    text = f"{name}は{value}で、前回より{_moved(diff)}。"
+    if key == "DEXJPUS" and abs(diff) >= 0.005:
+        text += f"{'円安' if diff > 0 else '円高'}の方向です。"
+    return text
+
+
 def market_lines(market: dict) -> list[str]:
     rows = {r["id"]: r for g in market.get("groups", []) for r in g["rows"]}
-    lines = ["ここからは公表されている直近の値です。今の値ではありません。"]
-    missing = []
-    for key in ("SP500", "NASDAQCOM", "NIKKEI225", "VIXCLS", "DEXJPUS",
-                "DGS10", "DGS2", "DFEDTARU", "DCOILWTICO"):
-        row, name = rows.get(key), MARKET_SPEECH[key]
-        if not row or not row["data"]:
-            missing.append(name)
-            continue
-        data = row["data"]
-        diff = data["diff"]
-        if data["unit"] == "percent":
-            value = f"{data['number']:.2f}パーセント"
-            if diff is None:
-                move = ""
-            elif abs(diff) < 0.005:
-                move = "前回から変わっていません。"
-            else:
-                move = f"前回から{abs(diff):.2f}ポイント{'上がり' if diff > 0 else '下がり'}ました。"
-        else:
-            unit = {"DEXJPUS": "円", "DCOILWTICO": "ドル"}.get(key, "")
-            number = data["number"]
-            value = (f"{number:,.0f}" if number >= 1000 else f"{number:.2f}") + unit
-            move = "" if diff is None else f"前回より{_percent_move(diff)}。"
-            if key == "DEXJPUS" and diff is not None and abs(diff) >= 0.005:
-                move += "円安の方向です。" if diff > 0 else "円高の方向です。"
-        lines.append(f"{name}は、{_date(data['date'])}時点で{value}。{move}")
+    lines = ["お伝えするのは公表されている直近の値で、今の値ではありません。"]
+    missing, said = [], None
+    for lead, keys in MARKET_GROUPS:
+        for key in keys:
+            row = rows.get(key)
+            if not row or not row["data"]:
+                missing.append(MARKET_SPEECH[key])
+                continue
+            data = row["data"]
+            # 日付は変わったときだけ伝える
+            when = "" if data["date"] == said else f"{_date(data['date'])}時点で、"
+            said = data["date"]
+            lines.append(f"{lead}{when}{_market_sentence(key, data)}")
+            lead = ""
     if missing:
-        lines.append(f"{'、'.join(missing)}は取得できませんでした。")
+        lines.append(f"なお、{'、'.join(missing)}は取得できませんでした。")
     return lines
 
 
@@ -207,17 +274,18 @@ def calendar_lines(calendar: dict, now: datetime) -> list[str]:
         if not important:
             lines.append(f"{word}は、アメリカの重要な指標の予定は見当たりません。")
             continue
-        lines.append(f"{word}のアメリカの重要な指標です。時刻は日本時間です。")
-        for e in important:
+        lines.append(f"{word}は、アメリカで重要な指標が予定されています。時刻は日本時間です。")
+        for number, e in enumerate(important):
             when = datetime.fromtimestamp(e["sort"], mi.JST)
             clock = f"{when.hour}時" + (f"{when.minute}分" if when.minute else "")
-            text = f"{clock}、{_indicator(e['name'])}。"
+            lead = "続いて" if number else "まず"
+            text = f"{lead}{clock}には、{_indicator(e['name'])}。"
             if e.get("actual"):
-                text += f"結果は{_amount(e['actual'])}。"
-            if e.get("forecast"):
-                text += f"予想は{_amount(e['forecast'])}。"
-            if e.get("previous"):
-                text += f"前回は{_amount(e['previous'])}。"
+                text += f"結果は{_amount(e['actual'])}でした。"
+            numbers = [f"{label}は{_amount(e[key])}"
+                       for key, label in (("forecast", "予想"), ("previous", "前回")) if e.get(key)]
+            if numbers:
+                text += f"{'、'.join(numbers)}です。"
             if offset == 0 and e.get("past") and not e.get("actual"):
                 text += "発表時刻は過ぎています。"
             lines.append(text)
@@ -229,7 +297,7 @@ def news_lines(news: dict, now: datetime, read: set[str] = frozenset()) -> list[
     items = [i for day in news["days"] for i in day["items"]]
     since = (now - timedelta(hours=24)).timestamp()
     lines, skipped = [], 0
-    for category, label, limit in NEWS_LIMITS:
+    for category, label, limit, opening in NEWS_LIMITS:
         titles, per_source = [], {}
         for item in items:
             if item["cat"] != category or item["ts"] < since or len(titles) >= limit:
@@ -247,15 +315,15 @@ def news_lines(news: dict, now: datetime, read: set[str] = frozenset()) -> list[
             per_source[item["source"]] = per_source.get(item["source"], 0) + 1
             titles.append(f"{_clean(title)}。")
         if titles:
-            lines.append(f"{label}のニュースです。")
-            lines += titles
+            lines.append(opening)
+            lines += [f"{CONNECTORS[n % len(CONNECTORS)]}{t}" for n, t in enumerate(titles)]
         else:
             lines.append(f"{label}の新しいニュースは、読み上げられるものがありません。")
     if skipped:
         reason = ("翻訳が未設定のため" if news["translation"] == "off" else "翻訳できなかったため")
         lines.append(f"英語の記事の一部は、{reason}省いています。")
     if news.get("failed"):
-        lines.append(f"{len(news['failed'])}つの情報源は取得できませんでした。")
+        lines.append(f"なお、{len(news['failed'])}つの情報源は取得できませんでした。")
     return lines
 
 
@@ -278,8 +346,11 @@ def trader_lines(traders: dict, now: datetime) -> list[str]:
         if when < since or not title:
             continue
         name = TRADER_NAMES[card["key"]]
-        kind = ("さんが登場するニュースです" if card.get("keywords") else "さんの新しい記事です")
-        lines.append(f"{name}{kind}。{when.month}月{when.day}日、{_clean(title)}。")
+        also = "また、" if lines else ""
+        day = f"{when.month}月{when.day}日"
+        intro = (f"{day}には、{name}さんが登場するニュースがありました。" if card.get("keywords")
+                 else f"{name}さんは、{day}に新しい記事を出しています。")
+        lines.append(f"{also}{intro}{_clean(title)}。")
     return lines or ["トレーダーの新しい記事は、読み上げられるものがありません。"]
 
 
@@ -303,7 +374,8 @@ def build() -> dict:
     now = datetime.now(mi.JST)
     clock = f"{now.hour}時{now.minute}分"
     sections = [{"title": "はじめに", "lines": [
-        f"{now.month}月{now.day}日、{'月火水木金土日'[now.weekday()]}曜日。{clock}時点の経済ニュースです。"]}]
+        f"{_greeting(now.hour)}{now.month}月{now.day}日、{'月火水木金土日'[now.weekday()]}曜日、"
+        f"{clock}現在の経済ニュースをお伝えします。"]}]
     read: set[str] = set()
     try:
         bitcoin = _load_ticker("BTC").data
@@ -311,15 +383,17 @@ def build() -> dict:
     except Exception:
         logger.exception("音声ニュースの原稿を作れません: お金の流れ")
         lines = ["お金の流れと背景は、取得できませんでした。"]
-    sections.append({"title": "お金の流れと背景", "lines": lines})
+    sections.append({"title": "お金の流れと背景", "lines": ["はじめは、お金の流れと、その背景です。", *lines]})
     parts = [
-        ("暗号資産の値動き", "market", lambda d: crypto_lines(d)),
-        ("株・為替・金利", "market", market_lines),
-        ("経済指標の予定", "calendar", lambda d: calendar_lines(d, now)),
-        ("主なニュース", "news", lambda d: news_lines(d, now, read)),
-        ("トレーダーの発信", "traders", lambda d: trader_lines(d, now)),
+        ("暗号資産の値動き", "market", "ここからは、暗号資産の値動きです。", lambda d: crypto_lines(d)),
+        ("株・為替・金利", "market", "次は、株、為替、金利の動きです。", market_lines),
+        ("経済指標の予定", "calendar", "ここで、経済指標の予定をお知らせします。",
+         lambda d: calendar_lines(d, now)),
+        ("主なニュース", "news", "それでは、主なニュースをお伝えします。",
+         lambda d: news_lines(d, now, read)),
+        ("トレーダーの発信", "traders", "最後は、トレーダーの発信です。", lambda d: trader_lines(d, now)),
     ]
-    for title, key, make in parts:
+    for title, key, bridge, make in parts:
         try:
             if data[key] is None and title != "暗号資産の値動き":
                 raise ValueError("材料がありません")
@@ -327,12 +401,12 @@ def build() -> dict:
         except Exception:
             logger.exception("音声ニュースの原稿を作れません: %s", title)
             lines = [f"{title}は、取得できませんでした。"]
-        sections.append({"title": title, "lines": lines})
+        sections.append({"title": title, "lines": [bridge, *lines]})
     sections.append({"title": "おわりに", "lines": [
-        "以上です。投資の判断はご自身で行ってください。今日も安全運転で。"]})
+        "以上、経済ニュースをお伝えしました。投資の判断はご自身でなさってください。どうぞ安全運転で。"]})
 
     for section in sections:
-        section["lines"] = [p for line in section["lines"] for p in _split(line)]
+        section["lines"] = _pack(section["lines"])
     characters = sum(len(line) for s in sections for line in s["lines"])
     return {
         "generated": f"{now.month}/{now.day} {now:%H:%M}",

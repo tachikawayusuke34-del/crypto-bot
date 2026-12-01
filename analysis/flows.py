@@ -51,6 +51,15 @@ ASSETS = [
       "一般に、原油安は物価の落ち着きにつながるとされます。")),
 ]
 
+# (市場の切り出し, そこで読むID)
+MARKETS = [
+    ("株式市場では、", ("SP500", "NASDAQCOM", "NIKKEI225")),
+    ("債券市場に目を移すと、", ("DGS10",)),
+    ("為替市場では、", ("DTWEXBGS", "DEXJPUS")),
+    ("市場の警戒感を見ると、", ("VIXCLS",)),
+    ("商品市場では、", ("DCOILWTICO",)),
+]
+
 # (要因, 見出しを選ぶ言葉, 一般論)。上から順に調べ、1つの見出しは1回だけ使う。
 FACTORS = [
     ("暗号資産の事件", r"ハッキング|ハッカー|不正流出|経営破綻|詐欺", ""),
@@ -66,10 +75,6 @@ FACTORS = [
 
 def _date(day: str) -> str:
     return f"{int(day[5:7])}月{int(day[8:10])}日"
-
-
-def _move(change: float, unit: str) -> str:
-    return f"{abs(change):.2f}{unit}の{'上昇' if change > 0 else '下落'}"
 
 
 def _fresh_rows(market: dict, today: date) -> tuple[dict, list[str]]:
@@ -89,54 +94,94 @@ def _fresh_rows(market: dict, today: date) -> tuple[dict, list[str]]:
 def overall_line(fresh: dict) -> str:
     stocks = [fresh.get(k) for k in ("SP500", "NASDAQCOM", "VIXCLS")]
     if not all(stocks) or len({s["date"] for s in stocks}) != 1:
-        return "全体の流れは、同じ日の株価と恐怖指数がそろわないため、判断しません。"
+        return "全体の流れは、同じ日の株価と恐怖指数がそろわないため、判断を控えます。"
     sp, nasdaq, vix = (s["diff"] for s in stocks)
     when = _date(stocks[0]["date"])
     if sp >= 0.5 and nasdaq >= 0.5 and vix < 0:
-        return (f"まず全体です。{when}のアメリカ市場は、株が買われ、警戒感が下がりました。"
+        return (f"まず全体を見ますと、{when}のアメリカ市場は、株が買われて警戒感が下がり、"
                 "お金がリスクを取る方向に向かった形です。")
     if sp <= -0.5 and nasdaq <= -0.5 and vix > 0:
-        return (f"まず全体です。{when}のアメリカ市場は、株が売られ、警戒感が上がりました。"
+        return (f"まず全体を見ますと、{when}のアメリカ市場は、株が売られて警戒感が上がり、"
                 "お金がリスクを避ける方向に向かった形です。")
-    return (f"まず全体です。{when}のアメリカ市場の株と恐怖指数からは、"
+    return (f"まず全体を見ますと、{when}のアメリカ市場は、株と恐怖指数の動きから、"
             "はっきりした一方向の流れは読み取れません。")
 
 
+def _clauses(moves: list[tuple]) -> str:
+    """「Aが1%下落し、Bも2%下落しました。」のように1文にまとめる"""
+    text, previous, contrasted = "", None, False
+    for number, (name, diff, unit) in enumerate(moves):
+        up = diff > 0
+        word = "上昇" if up else "下落"
+        last = number == len(moves) - 1
+        particle = "が" if previous is None else "も" if up == previous else "は"
+        if previous is not None and up != previous and not contrasted:
+            text = text.removesuffix("し、") + "した一方、"  # 「一方」は1文に1回
+            contrasted = True
+        text += f"{name}{particle}{abs(diff):.2f}{unit}{word}" + ("しました。" if last else "し、")
+        previous = up
+    return text
+
+
 def asset_lines(fresh: dict, unusable: list[str]) -> list[str]:
-    lines, small, said = [], [], set()
-    for key, name, big, shapes, reasons in ASSETS:
-        data = fresh.get(key)
-        if not data:
-            continue
-        diff = data["diff"]
-        if abs(diff) < big:
-            small.append(name)
-            continue
-        side = 0 if diff > 0 else 1
-        unit = "パーセント" if data["unit"] == "price" else "ポイント"
-        text = f"{name}は、{_date(data['date'])}の値で{_move(diff, unit)}。{shapes[side]}"
-        if reasons[side] and reasons[side] not in said:
-            said.add(reasons[side])
-            text += reasons[side]
-        lines.append(text)
+    assets = {key: rest for key, *rest in ASSETS}
+    lines, small, said_reasons, said_date = [], [], set(), None
+    for opening, keys in MARKETS:
+        big = []
+        for key in keys:
+            data = fresh.get(key)
+            if not data:
+                continue
+            name, threshold, shapes, reasons = assets[key]
+            if abs(data["diff"]) < threshold:
+                small.append(name)
+            else:
+                big.append((name, data, shapes, reasons))
+        if opening == "株式市場では、":
+            # 株は、同じ日の値を1文にまとめる
+            groups = [[row for row in big if row[1]["date"] == day]
+                      for day in dict.fromkeys(row[1]["date"] for row in big)]
+        else:
+            # ほかは、どの動きの説明か分かるように1つずつ
+            groups = [[row] for row in big]
+        for number, same in enumerate(groups):
+            day = same[0][1]["date"]
+            when = "" if day == said_date else f"{_date(day)}の値で、"
+            said_date = day
+            text = ("また、" if number else opening) + when + _clauses(
+                [(name, d["diff"], "パーセント" if d["unit"] == "price" else "ポイント")
+                 for name, d, _, _ in same])
+            sides = [0 if d["diff"] > 0 else 1 for _, d, _, _ in same]
+            if len(set(sides)) > 1:
+                lines.append(text + "株はまちまちの動きです。")
+                continue
+            if len(same) > 1:
+                text += "株が買われた形です。" if sides[0] == 0 else "株が売られた形です。"
+            else:
+                text += same[0][2][sides[0]]
+            for (_, _, _, reasons), side in zip(same, sides):
+                if reasons[side] and reasons[side] not in said_reasons:
+                    said_reasons.add(reasons[side])
+                    text += reasons[side]
+            lines.append(text)
     if small:
-        lines.append(f"{'、'.join(small)}は、大きな動きではありませんでした。")
+        lines.append(f"このほか、{'、'.join(small)}には、大きな動きがありませんでした。")
     if unusable:
-        lines.append(f"{'、'.join(unusable)}は、新しい値がないため判断に使っていません。")
+        lines.append(f"なお、{'、'.join(unusable)}は、新しい値がないため、判断の材料から外しています。")
     return lines
 
 
 def bitcoin_line(ticker: dict | None) -> str:
     if not ticker:
-        return "ビットコインの値動きは取得できませんでした。"
+        return "一方、ビットコインの値動きは取得できませんでした。"
     change = ticker["change"]
     if abs(change) < BTC_BIG:
-        shape = "大きな動きではありません。"
+        shape = "と、大きな動きではありません。"
     else:
-        shape = "買われた形です。" if change > 0 else "売られた形です。"
+        shape = f"で、{'買われた' if change > 0 else '売られた'}形です。"
     sign = "プラス" if change > 0 else "マイナス" if change < 0 else ""
-    return (f"ビットコインは直近24時間で{sign}{abs(change):.1f}パーセント。{shape}"
-            "株などの数値とは時間帯が違います。")
+    return (f"では、暗号資産はどうでしょうか。ビットコインは直近24時間で{sign}{abs(change):.1f}パーセント{shape}"
+            "なお、株などの数値とは時間帯が違います。")
 
 
 # ==================== ステーブルコイン ====================
@@ -161,21 +206,26 @@ def stablecoin_lines(now: datetime) -> list[str]:
     if not data or now.timestamp() - data["ts"] > MAX_AGE_DAYS * 86_400:
         return ["ステーブルコインの発行残高は、新しい値を取得できませんでした。"]
     when = datetime.fromtimestamp(data["ts"], mi.JST)
-    lines = [f"次に、暗号資産の市場に向かいやすいお金の目安です。ドルに連動するステーブルコインの"
-             f"発行残高は、{when.month}月{when.day}日時点で{data['value'] / 1e8:,.0f}億ドルです。"]
-    changes = []
+    lines = [f"続いて、暗号資産の市場に向かいやすいお金の目安です。ドルに連動するステーブルコインの"
+             f"発行残高は、{when.month}月{when.day}日時点で{data['value'] / 1e8:,.0f}億ドルとなっています。"]
+    changes = []  # (比べる相手, 増減(億ドル))
     for key, label in (("week", "7日前"), ("month", "30日前")):
-        if data[key] is None:
-            continue
-        diff = (data["value"] - data[key]) / 1e8
-        if abs(diff) < 0.5:
-            changes.append(f"{label}からほとんど変わっていません。")
-        else:
-            changes.append(f"{label}より{abs(diff):,.0f}億ドル{'増えました' if diff > 0 else '減りました'}。")
+        if data[key] is not None:
+            changes.append((label, (data["value"] - data[key]) / 1e8))
     if changes:
-        lines.append("".join(changes))
+        parts = []
+        for number, (label, diff) in enumerate(changes):
+            last = number == len(changes) - 1
+            if abs(diff) < 0.5:
+                word = "ほとんど変わっていません" if last else "ほとんど変わらず"
+            elif diff > 0:
+                word = f"{abs(diff):,.0f}億ドル" + ("増えています" if last else "増え")
+            else:
+                word = f"{abs(diff):,.0f}億ドル" + ("減っています" if last else "減り")
+            parts.append(f"{label}と比べると{word}")
+        lines.append("、".join(parts) + "。")
         lines.append("一般に、増加は市場に入る資金の余力が増えた、減少はお金が出ていった目安とされます。"
-                     "増えた分がすぐ買いに使われるとは限りません。")
+                     "ただし、増えた分がすぐ買いに使われるとは限りません。")
     return lines
 
 
@@ -199,14 +249,17 @@ def headline_lines(news: dict | None, now: datetime, clean) -> tuple[list[str], 
                 break
     if not picked:
         return ["要因に関係しそうな見出しは、見つかりませんでした。"], used
-    lines = ["ここからは、要因に関係しそうな見出しです。言葉で選んだもので、"
+    lines = ["それでは、背景として関係していそうな話題を見ていきます。言葉で選んだもので、"
              "値動きの原因だと確認されたものではありません。"]
-    for factor, _, reason in FACTORS:
-        if factor in picked:
-            lines.append(f"{factor}の話題です。")
-            lines += picked[factor]
-            if reason:
-                lines.append(reason)
+    chosen = [(factor, reason) for factor, _, reason in FACTORS if factor in picked]
+    for number, (factor, reason) in enumerate(chosen):
+        lead = "まず" if number == 0 else "そして" if number == len(chosen) - 1 else "次に"
+        first, *others = picked[factor]
+        said = "に関しては、こんな見出しが出ています。" if number == 0 else "では、次のように伝えられています。"
+        lines.append(f"{lead}、{factor}{said}{first}")
+        lines += [f"さらに、{title}" for title in others]
+        if reason:
+            lines.append(reason)
     return lines, used
 
 
@@ -216,9 +269,9 @@ def flow_lines(market: dict | None, news: dict | None, bitcoin: dict | None,
     fresh, unusable = _fresh_rows(market or {}, now.date())
     headlines, used = headline_lines(news, now, clean)
     lines = [
-        "値段の上げ下げは、買いと売りの強さを示すもので、動いた金額ではありません。"
-        "原因は断定せず、一般的な見方と関連しそうな話題をお伝えします。",
         overall_line(fresh),
+        "なお、値段の上げ下げは、買いと売りの強さを示すもので、動いた金額ではありません。"
+        "原因は断定せず、一般的な見方と関連しそうな話題をお伝えします。",
         *asset_lines(fresh, unusable),
         bitcoin_line(bitcoin),
         *stablecoin_lines(now),
