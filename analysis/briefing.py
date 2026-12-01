@@ -1,7 +1,8 @@
 """
 音声ニュースの原稿を作る (定型文・AI不使用・料金なし)。
 
-値動きは「何がどれだけ動いたか」だけを伝え、理由や予想は作らない。
+予想は作らず、値動きの原因も断定しない。「お金の流れと背景」(flows.py) では、
+一般的な仕組みと関連しそうな見出しを、原因とは区別して伝える。
 取得できなかった項目は、取得できなかったと読み上げる。
 """
 import json
@@ -10,6 +11,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
+from . import flows
 from . import market_info as mi
 from . import translator
 
@@ -223,7 +225,7 @@ def calendar_lines(calendar: dict, now: datetime) -> list[str]:
 
 
 # ==================== ニュース ====================
-def news_lines(news: dict, now: datetime) -> list[str]:
+def news_lines(news: dict, now: datetime, read: set[str] = frozenset()) -> list[str]:
     items = [i for day in news["days"] for i in day["items"]]
     since = (now - timedelta(hours=24)).timestamp()
     lines, skipped = [], 0
@@ -232,6 +234,8 @@ def news_lines(news: dict, now: datetime) -> list[str]:
         for item in items:
             if item["cat"] != category or item["ts"] < since or len(titles) >= limit:
                 continue
+            if item.get("url") in read:
+                continue  # 「お金の流れと背景」で読んだ記事は繰り返さない
             if re.search(r"(^|[【\[(（])\s*PR\b", item["title"]):
                 continue  # 広告記事は読まない
             title = item.get("ja_title") if item["en"] else item["title"]
@@ -300,11 +304,19 @@ def build() -> dict:
     clock = f"{now.hour}時{now.minute}分"
     sections = [{"title": "はじめに", "lines": [
         f"{now.month}月{now.day}日、{'月火水木金土日'[now.weekday()]}曜日。{clock}時点の経済ニュースです。"]}]
+    read: set[str] = set()
+    try:
+        bitcoin = _load_ticker("BTC").data
+        lines, read = flows.flow_lines(data["market"], data["news"], bitcoin, now, _clean)
+    except Exception:
+        logger.exception("音声ニュースの原稿を作れません: お金の流れ")
+        lines = ["お金の流れと背景は、取得できませんでした。"]
+    sections.append({"title": "お金の流れと背景", "lines": lines})
     parts = [
         ("暗号資産の値動き", "market", lambda d: crypto_lines(d)),
         ("株・為替・金利", "market", market_lines),
         ("経済指標の予定", "calendar", lambda d: calendar_lines(d, now)),
-        ("主なニュース", "news", lambda d: news_lines(d, now)),
+        ("主なニュース", "news", lambda d: news_lines(d, now, read)),
         ("トレーダーの発信", "traders", lambda d: trader_lines(d, now)),
     ]
     for title, key, make in parts:
