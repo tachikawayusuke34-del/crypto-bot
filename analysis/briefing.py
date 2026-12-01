@@ -25,7 +25,14 @@ NEWS_LIMITS = [
     ("policy", "金融政策", 3, "続いて、金融政策の話題です。"),
     ("world", "世界情勢", 3, "ここで、世界の情勢に目を向けます。"),
 ]
-CONNECTORS = ["", "続いて、", "また、", "さらに、", "このほか、"]
+# 見出しのつなぎ方。2件目から順に使う ({s}=情報源, {t}=見出し)
+PHRASES = [
+    "続いて、{t}、というニュースです。",
+    "また、{s}は、{t}、と伝えています。",
+    "さらに、{t}。",
+    "こんな話題もあります。{t}。",
+    "{t}。",
+]
 AI_PER_TOPIC = 3
 AI_HOURS = 48  # 週末は記事が少ないので、2日分から選ぶ
 AI_OTHER = "そのほかのAI"
@@ -68,8 +75,46 @@ INDICATORS = [
 
 
 # ==================== 読み上げ用の整形 ====================
+def _latin(word: str) -> str:
+    """英単語の一部には当てはめない"""
+    return rf"(?<![A-Za-z]){word}(?![A-Za-z])"
+
+
+# 読み間違えやすい表記 (上から順に置き換える)
+READINGS = [
+    (r"S&P ?500", "エスアンドピー500"), (r"[%％]", "パーセント"), (r"[&＆]", "アンド"),
+    (_latin("VIX"), "ビックス"), (_latin("SOX"), "ソックス"),
+    (_latin("BTC"), "ビットコイン"), (_latin("ETH"), "イーサリアム"),
+    (r"(?i:nvidia)", "エヌビディア"), ("Cointelegraph", "コインテレグラフ"),
+    ("CoinPost", "コインポスト"), ("Al Jazeera", "アルジャジーラ"),
+]
+DOLLARS = re.compile(r"\$\s?(\d[\d,]*(?:\.\d+)?)(?:\s?(thousand|million|billion|trillion|bn|[KMBT])(?![A-Za-z]))?")
+DOLLAR_UNITS = {"thousand": 1e3, "K": 1e3, "million": 1e6, "M": 1e6,
+                "billion": 1e9, "bn": 1e9, "B": 1e9, "trillion": 1e12, "T": 1e12}
+
+
+def _dollars(found: re.Match) -> str:
+    """$1.2B のような表記を「12億ドル」にする"""
+    number, unit = found.groups()
+    if not unit:
+        return f"{number}ドル"
+    value = float(number.replace(",", "")) * DOLLAR_UNITS[unit]
+    for size, name in ((1e12, "兆"), (1e8, "億"), (1e4, "万")):
+        if value >= size:
+            return f"{round(value / size, 4):g}{name}ドル"
+    return f"{value:g}ドル"
+
+
+def speakable(text: str) -> str:
+    text = DOLLARS.sub(_dollars, text)
+    for pattern, reading in READINGS:
+        text = re.sub(pattern, reading, text)
+    return text
+
+
 def _clean(text: str) -> str:
     text = re.sub(r"https?://\S+", "", text or "")
+    text = re.sub(r"…+|‥+|\.{3,}|[―—─]{2,}", "、", text)
     text = re.sub(r"[【】｜|\[\]<>≪≫《》■◆▼▶]", "、", text)
     text = re.sub(r"\s*、[、\s]*", "、", text)
     return " ".join(text.split()).strip("、。 ")
@@ -113,6 +158,9 @@ def _date(day: str) -> str:
 
 
 def _price(value: float) -> str:
+    if value >= 10000:  # 大きな値段は、100ドル単位で伝える
+        man, rest = divmod(int(round(value, -2)), 10000)
+        return f"およそ{man}万{rest or ''}"
     if value >= 1000:
         return f"{value:,.0f}"
     return f"{value:.2f}" if value >= 1 else f"{value:.4f}"
@@ -215,7 +263,9 @@ def crypto_lines(market: dict) -> list[str]:
     btc = next((f for f in market.get("funding", []) if f["symbol"] == "BTC"), None)
     if btc and btc["data"]:
         who = {"up": "で、買い方が支払う状態です", "down": "で、売り方が支払う状態です", "flat": "で、支払いはありません"}
-        rate = btc["data"]["rate"].replace("+", "プラス").replace("-", "マイナス").replace("%", "パーセント")
+        number = float(btc["data"]["rate"].rstrip("%"))
+        sign = "プラス" if number > 0 else "マイナス" if number < 0 else ""
+        rate = f"{sign}{f'{abs(number):.4f}'.rstrip('0').rstrip('.')}パーセント"
         lines.append(f"また、ビットコインの資金調達率は{rate}{who[btc['data']['direction']]}。")
     return lines
 
@@ -229,6 +279,11 @@ MARKET_GROUPS = [
 ]
 
 
+def _yen(number: float) -> str:
+    yen, sen = divmod(round(number * 100), 100)
+    return f"1ドル{yen}円" + (f"{sen}銭" if sen else "")
+
+
 def _market_sentence(key: str, data: dict) -> str:
     name, diff = MARKET_SPEECH[key], data["diff"]
     if data["unit"] == "percent":
@@ -238,22 +293,28 @@ def _market_sentence(key: str, data: dict) -> str:
         if abs(diff) < 0.005:
             return f"{name}は{value}で、前回から変わっていません。"
         return f"{name}は{value}で、前回から{abs(diff):.2f}ポイント{'上がりました' if diff > 0 else '下がりました'}。"
-    unit = {"DEXJPUS": "円", "DCOILWTICO": "ドル"}.get(key, "")
     number = data["number"]
-    value = (f"{number:,.0f}" if number >= 1000 else f"{number:.2f}") + unit
+    if key == "DEXJPUS":
+        value = f"円相場は{_yen(number)}"
+        if diff is None:
+            return f"{value}です。"
+        if abs(diff) < 0.05:
+            return f"{value}で、前回とほぼ同じ水準です。"
+        return f"{value}。前回より{abs(diff):.1f}パーセントの{'円安' if diff > 0 else '円高'}です。"
+    value = f"{number:,.0f}" if number >= 1000 else f"{number:.2f}"
+    if key == "DCOILWTICO":
+        value = f"1バレル{value}ドル"
     if diff is None:
         return f"{name}は{value}です。"
     if abs(diff) < 0.05:
-        return f"{name}は{value}で、前回とほぼ同じです。"
-    text = f"{name}は{value}で、前回より{_moved(diff)}。"
-    if key == "DEXJPUS" and abs(diff) >= 0.005:
-        text += f"{'円安' if diff > 0 else '円高'}の方向です。"
-    return text
+        return f"{name}は{value}で、ほぼ横ばいです。"
+    word = "大きく" if abs(diff) >= 5 else ""
+    return f"{name}は、{abs(diff):.1f}パーセント{word}{'上昇' if diff > 0 else '下落'}して、{value}でした。"
 
 
 def market_lines(market: dict) -> list[str]:
     rows = {r["id"]: r for g in market.get("groups", []) for r in g["rows"]}
-    lines = ["お伝えするのは公表されている直近の値で、今の値ではありません。"]
+    lines = ["公表されている直近の値を、前回との比較でお伝えします。今の値ではありません。"]
     missing, said = [], None
     for lead, keys in MARKET_GROUPS:
         for key in keys:
@@ -312,42 +373,55 @@ def _ai_sources() -> list[str]:
     return [f["name"] for f in mi.NEWS_FEEDS if f["cat"] == "ai"]
 
 
-def _connected(titles: list[str]) -> list[str]:
-    return [f"{CONNECTORS[n % len(CONNECTORS)]}{t}" for n, t in enumerate(titles)]
+def _narrate(items: list[dict]) -> list[str]:
+    """見出しを、番組で読むようにつなぐ。見出しの言葉は変えない"""
+    lines = []
+    for number, item in enumerate(items):
+        # 英語の記事は日本語訳、日本語の記事は元の見出しを読む
+        title = _clean(item.get("ja_title") or item["title"])
+        source = item["source"]
+        if number == 0:
+            lines.append(f"{source}の見出しです。{title}。")
+        elif title.endswith(("?", "？", "!", "！")):
+            lines.append(f"続いて、{title}")
+        else:
+            lines.append(PHRASES[(number - 1) % len(PHRASES)].format(s=source, t=title))
+    return lines
 
 
 def news_lines(news: dict, now: datetime, read: set[str] = frozenset()) -> list[str]:
     items = [i for day in news["days"] for i in day["items"]]
     since = (now - timedelta(hours=24)).timestamp()
-    lines, skipped = [], 0
+    lines, empty, skipped = [], [], 0
     for category, label, limit, opening in NEWS_LIMITS:
-        titles, per_source = [], {}
+        chosen, per_source = [], {}
         for item in items:
-            if item["cat"] != category or item["ts"] < since or len(titles) >= limit:
+            if item["cat"] != category or item["ts"] < since or len(chosen) >= limit:
                 continue
             if item.get("url") in read:
                 continue  # 「お金の流れと背景」で読んだ記事は繰り返さない
             if _is_ad(item["title"]):
                 continue  # 広告記事は読まない
-            title = item.get("ja_title") if item["en"] else item["title"]
-            if not title:
+            if item["en"] and not item.get("ja_title"):
                 skipped += 1
                 continue
             if per_source.get(item["source"], 0) >= 3:
                 continue
             per_source[item["source"]] = per_source.get(item["source"], 0) + 1
-            titles.append(f"{_clean(title)}。")
-        if titles:
+            chosen.append(item)
+        if chosen:
             lines.append(opening)
-            lines += _connected(titles)
+            lines += _narrate(chosen)
         else:
-            lines.append(f"{label}の新しいニュースは、読み上げられるものがありません。")
+            empty.append(label)
+    if empty:
+        lines.append(f"なお、{'、'.join(empty)}には、読み上げられる新しいニュースがありません。")
     if skipped:
         reason = ("翻訳が未設定のため" if news["translation"] == "off" else "翻訳できなかったため")
         lines.append(f"英語の記事の一部は、{reason}省いています。")
     failed = [name for name in news.get("failed", []) if name not in _ai_sources()]
     if failed:
-        lines.append(f"なお、{len(failed)}つの情報源は取得できませんでした。")
+        lines.append(f"このほか、{len(failed)}つの情報源は取得できませんでした。")
     return lines
 
 
@@ -392,8 +466,7 @@ def ai_lines(news: dict, market: dict | None, now: datetime) -> list[str]:
         for topic, items in picked.items():
             if items:
                 lines.append(AI_OPENINGS[topic])
-                # 英語の記事は日本語訳、日本語の記事は元の見出しを読む
-                lines += _connected([f"{_clean(i.get('ja_title') or i['title'])}。" for i in items])
+                lines += _narrate(items)
         empty = [topic for topic, items in picked.items() if not items and topic != AI_OTHER]
         if empty:
             lines.append(f"なお、{'、'.join(empty)}に関する見出しは、見当たりませんでした。")
@@ -434,6 +507,41 @@ def trader_lines(traders: dict, now: datetime) -> list[str]:
     return lines or ["トレーダーの新しい記事は、読み上げられるものがありません。"]
 
 
+# ==================== 冒頭の要点 ====================
+def _change_word(diff: float) -> str:
+    if abs(diff) < 0.05:
+        return "ほぼ横ばい"
+    return f"{abs(diff):.1f}パーセントの{'上昇' if diff > 0 else '下落'}"
+
+
+def digest_lines(market: dict | None, news: dict | None, bitcoin: dict | None,
+                 now: datetime) -> list[str]:
+    """番組の最初に伝える要点。材料がある項目だけを、最大3つ"""
+    points = []
+    rows = {r["id"]: r for g in (market or {}).get("groups", []) for r in g["rows"]}
+    sp = (rows.get("SP500") or {}).get("data")
+    oldest = (now - timedelta(days=flows.MAX_AGE_DAYS)).strftime("%Y-%m-%d")
+    if sp and sp["diff"] is not None and sp["date"] >= oldest:
+        points.append(f"{_date(sp['date'])}のアメリカ市場で、S&P500は{_change_word(sp['diff'])}でした")
+    if bitcoin:
+        points.append(f"ビットコインは{_price(bitcoin['price'])}ドル。"
+                      f"24時間では{_change_word(bitcoin['change'])}です")
+    if news:
+        top = next((items[0] for items in _ai_pick(news, now)[0].values() if items), None)
+        if top:
+            points.append(f"AIの分野では、{_clean(top.get('ja_title') or top['title'])}")
+    if not points:
+        return []
+    leads = ["まず、", "次に、", "そして、"]
+    if len(points) == 2:
+        leads = ["まず、", "そして、"]
+    elif len(points) == 1:
+        leads = [""]
+    return ["今日の主なポイントです。",
+            *[f"{lead}{point}。" for lead, point in zip(leads, points)],
+            "それでは、詳しくお伝えします。"]
+
+
 # ==================== 全体 ====================
 def build() -> dict:
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -456,9 +564,14 @@ def build() -> dict:
     sections = [{"title": "はじめに", "lines": [
         f"{_greeting(now.hour)}{now.month}月{now.day}日、{'月火水木金土日'[now.weekday()]}曜日、"
         f"{clock}現在の経済ニュースをお伝えします。"]}]
-    read: set[str] = set()
+    bitcoin = None
     try:
         bitcoin = _load_ticker("BTC").data
+        sections[0]["lines"] += digest_lines(data["market"], data["news"], bitcoin, now)
+    except Exception:
+        logger.exception("音声ニュースの原稿を作れません: 要点")
+    read: set[str] = set()
+    try:
         lines, read = flows.flow_lines(data["market"], data["news"], bitcoin, now, _clean)
     except Exception:
         logger.exception("音声ニュースの原稿を作れません: お金の流れ")
@@ -488,7 +601,7 @@ def build() -> dict:
         "以上、経済ニュースをお伝えしました。投資の判断はご自身でなさってください。どうぞ安全運転で。"]})
 
     for section in sections:
-        section["lines"] = _pack(section["lines"])
+        section["lines"] = _pack([speakable(line) for line in section["lines"]])
     characters = sum(len(line) for s in sections for line in s["lines"])
     return {
         "generated": f"{now.month}/{now.day} {now:%H:%M}",

@@ -118,7 +118,8 @@ def _clauses(moves: list[tuple]) -> str:
         if previous is not None and up != previous and not contrasted:
             text = text.removesuffix("し、") + "した一方、"  # 「一方」は1文に1回
             contrasted = True
-        text += f"{name}{particle}{abs(diff):.2f}{unit}{word}" + ("しました。" if last else "し、")
+        digits = 1 if unit == "パーセント" else 2  # 利回りの差だけ、小数2けた
+        text += f"{name}{particle}{abs(diff):.{digits}f}{unit}{word}" + ("しました。" if last else "し、")
         previous = up
     return text
 
@@ -251,8 +252,7 @@ def headline_lines(news: dict | None, now: datetime, clean) -> tuple[list[str], 
                 break
     if not picked:
         return ["要因に関係しそうな見出しは、見つかりませんでした。"], used
-    lines = ["それでは、背景として関係していそうな話題を見ていきます。言葉で選んだもので、"
-             "値動きの原因だと確認されたものではありません。"]
+    lines = ["では、背景に関係していそうな話題です。値動きの原因だと確認されたものではありません。"]
     chosen = [(factor, reason) for factor, _, reason in FACTORS if factor in picked]
     for number, (factor, reason) in enumerate(chosen):
         lead = "まず" if number == 0 else "そして" if number == len(chosen) - 1 else "次に"
@@ -272,8 +272,7 @@ def flow_lines(market: dict | None, news: dict | None, bitcoin: dict | None,
     headlines, used = headline_lines(news, now, clean)
     lines = [
         overall_line(fresh),
-        "なお、値段の上げ下げは、買いと売りの強さを示すもので、動いた金額ではありません。"
-        "原因は断定せず、一般的な見方と関連しそうな話題をお伝えします。",
+        "値段の上げ下げは、買いと売りの強さを示すもので、金額の移動ではありません。原因は断定せずにお伝えします。",
         *asset_lines(fresh, unusable),
         bitcoin_line(bitcoin),
         *stablecoin_lines(now),
