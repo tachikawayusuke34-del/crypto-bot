@@ -8,11 +8,12 @@
 <section class="news-day">
   <h4 class="day-label">{{ day.label }}</h4>
   {% for n in day['items'] %}
-  <article class="news-item {{ n.cat }}" data-cat="{{ n.cat }}">
+  <article class="news-item {{ n.cat }}" data-cat="{{ n.cat }}"{% if n.cat == 'ai' or n.topic %} data-ai{% endif %}>
     <div class="news-meta">
       <span class="clock">{{ n.clock }}</span>
       <span class="cat-label">{{ n.cat_name }}</span>
       <span>{{ n.source }}</span>
+      {% if n.topic %}<span class="topic">{{ n.topic }}</span>{% endif %}
       {% if n.en %}<span class="lang">{{ '自動翻訳' if n.ja_title else '英語' }}</span>{% endif %}
     </div>
     <a class="news-title" href="{{ n.url }}" target="_blank" rel="noopener noreferrer" {% if n.en and not n.ja_title %}lang="en"{% endif %}>{{ n.ja_title or n.title }}</a>

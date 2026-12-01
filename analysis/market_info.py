@@ -181,6 +181,24 @@ NEWS_PER_SOURCE = 12
 CATEGORY_NAMES = {"crypto": "暗号資産", "policy": "金融政策", "world": "世界情勢", "ai": "AI"}
 
 
+# AI・半導体の話題。見出しの言葉で判定し、上から順に最初に合ったものにする
+_AI_WORD = r"(?:(?<![A-Za-z])AI(?![A-Za-z])|人工知能|OpenAI|Anthropic)"
+_MONEY_WORD = (r"(?:投資|出資|資金調達|決算|時価総額|バブル|規制|輸出|"
+               r"(?i:invest|funding|earnings|valuation|bubble|regulat|export))")
+AI_TOPICS = [
+    ("エヌビディア", r"エヌビディア|ジェンスン|(?i:nvidia|jensen huang)"),
+    ("半導体", r"半導体|ファウンドリ|ラピダス|キオクシア|東京エレクトロン|ブロードコム|マイクロン|インテル|"
+              r"(?<![A-Za-z])(?:TSMC|ASML|AMD|Intel|GPU|HBM|Broadcom|Micron)s?(?![A-Za-z])|"
+              r"(?i:semiconductor|chipmak|chip[ -](?:maker|stock|export)|\bai chips?\b)"),
+    ("データセンター", r"データ ?センター|AIインフラ|(?i:data[ -]?cent(?:er|re))"),
+    ("AIへの投資と規制", rf"{_AI_WORD}.*{_MONEY_WORD}|{_MONEY_WORD}.*{_AI_WORD}"),
+]
+
+
+def ai_topic(title: str) -> str | None:
+    return next((name for name, pattern in AI_TOPICS if re.search(pattern, title)), None)
+
+
 def _load_feed(feed: dict) -> Result:
     return cached(f"news:{feed['key']}", 300,
                   lambda: parse_feed(_get(feed["url"]), 60))
@@ -217,10 +235,12 @@ def get_news(translate: bool = False) -> dict:
         if result.stale:
             stale.append(f"{feed['name']} ({result.fetched}時点)")
         rows = [r for r in result.data if "/sports/" not in r["url"]]
+        # AI・半導体の記事は、件数の上限より古くても残す
+        rows = rows[:NEWS_PER_SOURCE] + [r for r in rows[NEWS_PER_SOURCE:] if ai_topic(r["title"])]
         items += [{**r, "source": feed["name"], "cat": feed["cat"], "en": feed["en"],
-                   "cat_name": CATEGORY_NAMES[feed["cat"]],
+                   "cat_name": CATEGORY_NAMES[feed["cat"]], "topic": ai_topic(r["title"]),
                    **({"summary": ""} if feed.get("headlines_only") else {})}
-                  for r in rows[:NEWS_PER_SOURCE]]
+                  for r in rows]
     items.sort(key=lambda x: x["ts"], reverse=True)
     translation = translator.apply(items, translate)
     return {"days": _group_by_day(items), "translation": translation,
@@ -247,6 +267,7 @@ FRED_GROUPS = [
     {"title": "株・原油", "hint": "株安やVIXの急上昇は、リスクを避ける動きの目安になります。", "series": [
         {"id": "SP500", "name": "S&P500", "kind": "price"},
         {"id": "NASDAQCOM", "name": "ナスダック総合", "kind": "price"},
+        {"id": "NASDAQSOX", "name": "SOX (半導体株指数)", "kind": "price"},
         {"id": "NIKKEI225", "name": "日経平均", "kind": "price"},
         {"id": "VIXCLS", "name": "VIX (恐怖指数)", "kind": "price"},
         {"id": "DCOILWTICO", "name": "WTI原油 (ドル)", "kind": "price"},

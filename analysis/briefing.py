@@ -26,8 +26,16 @@ NEWS_LIMITS = [
     ("world", "世界情勢", 3, "ここで、世界の情勢に目を向けます。"),
 ]
 CONNECTORS = ["", "続いて、", "また、", "さらに、", "このほか、"]
-AI_LIMIT = 8
+AI_PER_TOPIC = 3
 AI_HOURS = 48  # 週末は記事が少ないので、2日分から選ぶ
+AI_OTHER = "そのほかのAI"
+AI_OPENINGS = {
+    "エヌビディア": "まず、エヌビディアに関する話題です。",
+    "半導体": "半導体の話題です。",
+    "データセンター": "データセンターの話題です。",
+    "AIへの投資と規制": "AIへの投資や規制の話題です。",
+    AI_OTHER: "このほかの、AIの話題です。",
+}
 TRADER_NAMES = {"hayes": "アーサー・ヘイズ", "hiropi": "加藤宏幸",
                 "brandt": "ピーター・ブラント", "cowen": "ベンジャミン・コーウェン"}
 MARKET_SPEECH = {
@@ -35,6 +43,7 @@ MARKET_SPEECH = {
     "DGS10": "アメリカの10年国債利回り", "DEXJPUS": "ドル円", "SP500": "S&P500",
     "NASDAQCOM": "ナスダック総合指数", "NIKKEI225": "日経平均",
     "VIXCLS": "恐怖指数と呼ばれるVIX", "DCOILWTICO": "WTI原油",
+    "NASDAQSOX": "半導体株の指数、SOX",
 }
 # 指標名の日本語 (長いものから順に置き換える)
 INDICATORS = [
@@ -343,20 +352,59 @@ def news_lines(news: dict, now: datetime, read: set[str] = frozenset()) -> list[
 
 
 # ==================== AIのニュース ====================
-def ai_lines(news: dict, now: datetime) -> list[str]:
+def _ai_pick(news: dict, now: datetime) -> tuple[dict[str, list], int]:
+    """(話題ごとの記事, 翻訳がなくて省いた数)。AI以外の分類からも、関係する見出しを集める"""
     since = (now - timedelta(hours=AI_HOURS)).timestamp()
-    picked = [
-        item for day in news["days"] for item in day["items"]
-        if item["cat"] == "ai" and item["ts"] >= since and not _is_ad(item["title"])
-    ][:AI_LIMIT]
-    if not picked:
-        missing = [name for name in news.get("failed", []) if name in _ai_sources()]
-        if missing:
-            return [f"{'、'.join(missing)}を取得できなかったため、AIのニュースはお伝えできません。"]
-        return ["AIの新しいニュースは、読み上げられるものがありません。"]
-    sources = "、".join(dict.fromkeys(item["source"] for item in picked))
-    return [f"{sources}の、この2日間の見出しから、{len(picked)}件です。",
-            *_connected([f"{_clean(item['title'])}。" for item in picked])]
+    picked: dict[str, list] = {topic: [] for topic in AI_OPENINGS}
+    skipped = 0
+    for item in (i for day in news["days"] for i in day["items"]):
+        topic = item.get("topic") or (AI_OTHER if item["cat"] == "ai" else None)
+        if not topic or item["ts"] < since or _is_ad(item["title"]):
+            continue
+        if item["en"] and not item.get("ja_title"):
+            skipped += 1
+        elif len(picked[topic]) < AI_PER_TOPIC:
+            picked[topic].append(item)
+    return picked, skipped
+
+
+def _ai_urls(news: dict, now: datetime) -> set[str]:
+    return {item["url"] for items in _ai_pick(news, now)[0].values() for item in items}
+
+
+def _semiconductor_line(market: dict | None, now: datetime) -> str | None:
+    rows = {r["id"]: r for g in (market or {}).get("groups", []) for r in g["rows"]}
+    data = (rows.get("NASDAQSOX") or {}).get("data")
+    oldest = (now - timedelta(days=flows.MAX_AGE_DAYS)).strftime("%Y-%m-%d")
+    if not data or data["date"] < oldest:
+        return None
+    return f"{_date(data['date'])}時点で、{_market_sentence('NASDAQSOX', data)}"
+
+
+def ai_lines(news: dict, market: dict | None, now: datetime) -> list[str]:
+    lines = [_semiconductor_line(market, now)
+             or "半導体株の指数、SOXは、新しい値を取得できませんでした。"]
+    picked, skipped = _ai_pick(news, now)
+    chosen = [item for items in picked.values() for item in items]
+    if chosen:
+        sources = "、".join(dict.fromkeys(item["source"] for item in chosen))
+        lines.append(f"続いて、{sources}の、この2日間の見出しから、{len(chosen)}件をお伝えします。")
+        for topic, items in picked.items():
+            if items:
+                lines.append(AI_OPENINGS[topic])
+                # 英語の記事は日本語訳、日本語の記事は元の見出しを読む
+                lines += _connected([f"{_clean(i.get('ja_title') or i['title'])}。" for i in items])
+        empty = [topic for topic, items in picked.items() if not items and topic != AI_OTHER]
+        if empty:
+            lines.append(f"なお、{'、'.join(empty)}に関する見出しは、見当たりませんでした。")
+    else:
+        lines.append("AIや半導体の新しい見出しは、読み上げられるものがありません。")
+    if skipped:
+        lines.append("英語の記事の一部は、翻訳がないため省いています。")
+    missing = [name for name in news.get("failed", []) if name in _ai_sources()]
+    if missing:
+        lines.append(f"なお、{'、'.join(missing)}は取得できませんでした。")
+    return lines
 
 
 # ==================== トレーダー ====================
@@ -422,9 +470,9 @@ def build() -> dict:
         ("経済指標の予定", "calendar", "ここで、経済指標の予定をお知らせします。",
          lambda d: calendar_lines(d, now)),
         ("主なニュース", "news", "それでは、主なニュースをお伝えします。",
-         lambda d: news_lines(d, now, read)),
-        ("AIのニュース", "news", "続いては、AI、人工知能に関するニュースを、まとめてお伝えします。",
-         lambda d: ai_lines(d, now)),
+         lambda d: news_lines(d, now, read | _ai_urls(d, now))),
+        ("AIのニュース", "news", "続いては、AIと半導体の動きを、まとめてお伝えします。",
+         lambda d: ai_lines(d, data["market"], now)),
         ("トレーダーの発信", "traders", "最後は、トレーダーの発信です。", lambda d: trader_lines(d, now)),
     ]
     for title, key, bridge, make in parts:

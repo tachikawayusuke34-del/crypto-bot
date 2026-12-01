@@ -144,6 +144,7 @@
   .news-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; font-size: 0.72rem; color: #99a; margin-bottom: 0.25rem; }
   .news-meta .clock { font-variant-numeric: tabular-nums; color: #cbd5e1; }
   .news-meta .cat-label { color: var(--cat); font-weight: 700; }
+  .news-meta .topic { color: #34d399; border: 1px solid #1f6f55; border-radius: 3px; padding: 0 0.25rem; }
   .news-meta .lang { border: 1px solid #3a4256; border-radius: 3px; padding: 0 0.25rem; }
   .news-title { display: block; font-size: 1.02rem; line-height: 1.55; font-weight: 700; color: #f1f3f8; text-decoration: none; }
   .tab-content .news-summary { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.85rem; line-height: 1.6; color: #b8bfce; margin: 0.3rem 0 0; }
@@ -299,7 +300,7 @@
           <button class="chip" data-cat="crypto" onclick="filterNews(this)">暗号資産</button>
           <button class="chip" data-cat="policy" onclick="filterNews(this)">金融政策</button>
           <button class="chip" data-cat="world" onclick="filterNews(this)">世界情勢</button>
-          <button class="chip" data-cat="ai" onclick="filterNews(this)">AI</button>
+          <button class="chip" data-cat="ai" onclick="filterNews(this)">AI・半導体</button>
         </div>
         <details ontoggle="if (this.open) loadMarketNews()">
           <summary>株・為替・債券など相場全般のニュース (TradingView提供)</summary>
@@ -472,7 +473,9 @@ function filterNews(chip) {
 
 function applyNewsFilter() {
   document.querySelectorAll('.news-item').forEach(el => {
-    el.hidden = newsCategory !== 'all' && el.dataset.cat !== newsCategory;
+    // 「AI・半導体」は、分類に関係なく、話題に合う記事も表示する
+    const match = newsCategory === 'ai' ? el.hasAttribute('data-ai') : el.dataset.cat === newsCategory;
+    el.hidden = newsCategory !== 'all' && !match;
   });
   document.querySelectorAll('.news-day').forEach(day => {
     day.hidden = !day.querySelector('.news-item:not([hidden])');
@@ -499,11 +502,12 @@ function tvEmbed(id, file, config) {
 function loadQuotes() {
   const group = (name, list) => ({ name, symbols: list.map(([n, d]) => ({ name: n, displayName: d })) });
   tvEmbed('widget-quotes', 'embed-widget-market-quotes.js', {
-    height: 460,
+    height: 640,
     showSymbolLogo: false,
     symbolsGroups: [
       group('為替', [['FX:USDJPY', 'ドル円'], ['FX:EURUSD', 'ユーロドル'], ['CAPITALCOM:DXY', 'ドル指数']]),
       group('株価指数', [['FOREXCOM:SPXUSD', 'S&P500'], ['FOREXCOM:NSXUSD', 'ナスダック100'], ['FOREXCOM:DJI', 'NYダウ'], ['INDEX:NKY', '日経平均']]),
+      group('AI・半導体', [['NASDAQ:NVDA', 'エヌビディア'], ['NASDAQ:AMD', 'AMD'], ['NASDAQ:AVGO', 'ブロードコム'], ['NYSE:TSM', 'TSMC'], ['NASDAQ:SMH', '半導体ETF']]),
       group('金利・商品', [['FRED:DGS10', '米10年債利回り'], ['OANDA:XAUUSD', '金'], ['OANDA:WTICOUSD', '原油']]),
       group('暗号資産', [['BITSTAMP:BTCUSD', 'BTC'], ['BITSTAMP:ETHUSD', 'ETH'], ['BINANCE:DOGEUSDT', 'DOGE'], ['BINANCE:XRPUSDT', 'XRP']]),
     ],
