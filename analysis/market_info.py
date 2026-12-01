@@ -173,9 +173,12 @@ NEWS_FEEDS = [
      "url": "https://www.federalreserve.gov/feeds/press_all.xml"},
     {"key": "aljazeera", "name": "Al Jazeera", "cat": "world", "en": True,
      "url": "https://www.aljazeera.com/xml/rss/all.xml"},
+    # インプレスは無断転載を認めていないため、見出しとリンクだけを使い、記録もしない
+    {"key": "aiwatch", "name": "AI Watch", "cat": "ai", "en": False, "headlines_only": True,
+     "url": "https://ai.watch.impress.co.jp/data/rss/1.0/aiw/feed.rdf"},
 ]
 NEWS_PER_SOURCE = 12
-CATEGORY_NAMES = {"crypto": "暗号資産", "policy": "金融政策", "world": "世界情勢"}
+CATEGORY_NAMES = {"crypto": "暗号資産", "policy": "金融政策", "world": "世界情勢", "ai": "AI"}
 
 
 def _load_feed(feed: dict) -> Result:
@@ -215,7 +218,8 @@ def get_news(translate: bool = False) -> dict:
             stale.append(f"{feed['name']} ({result.fetched}時点)")
         rows = [r for r in result.data if "/sports/" not in r["url"]]
         items += [{**r, "source": feed["name"], "cat": feed["cat"], "en": feed["en"],
-                   "cat_name": CATEGORY_NAMES[feed["cat"]]}
+                   "cat_name": CATEGORY_NAMES[feed["cat"]],
+                   **({"summary": ""} if feed.get("headlines_only") else {})}
                   for r in rows[:NEWS_PER_SOURCE]]
     items.sort(key=lambda x: x["ts"], reverse=True)
     translation = translator.apply(items, translate)
@@ -472,6 +476,7 @@ def get_traders(translate: bool = False) -> dict:
     pool_items = [
         {**row, "source": feed["name"], "en": feed["en"]}
         for feed, result in zip(NEWS_FEEDS, news_results)
+        if feed["cat"] != "ai"
         for row in (result.data or [])
     ]
     news_ok = any(r.data is not None for r in news_results)

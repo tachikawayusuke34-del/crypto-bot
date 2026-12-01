@@ -142,6 +142,7 @@ def _news_sources() -> list[tuple]:
     sources = [
         (feed["name"], feed["cat"], lambda url=feed["url"]: mi.parse_feed(mi._get(url), 60))
         for feed in mi.NEWS_FEEDS
+        if feed["cat"] != "ai"  # 相場の材料ではない
     ]
     sources.append(("Arthur Hayes", "trader", mi._load_hayes))
     sources.append(("マネックス 暗号資産チャート分析", "trader",

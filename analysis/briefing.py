@@ -26,6 +26,8 @@ NEWS_LIMITS = [
     ("world", "世界情勢", 3, "ここで、世界の情勢に目を向けます。"),
 ]
 CONNECTORS = ["", "続いて、", "また、", "さらに、", "このほか、"]
+AI_LIMIT = 8
+AI_HOURS = 48  # 週末は記事が少ないので、2日分から選ぶ
 TRADER_NAMES = {"hayes": "アーサー・ヘイズ", "hiropi": "加藤宏幸",
                 "brandt": "ピーター・ブラント", "cowen": "ベンジャミン・コーウェン"}
 MARKET_SPEECH = {
@@ -293,6 +295,18 @@ def calendar_lines(calendar: dict, now: datetime) -> list[str]:
 
 
 # ==================== ニュース ====================
+def _is_ad(title: str) -> bool:
+    return bool(re.search(r"(^|[【\[［(（])\s*PR\b", title))
+
+
+def _ai_sources() -> list[str]:
+    return [f["name"] for f in mi.NEWS_FEEDS if f["cat"] == "ai"]
+
+
+def _connected(titles: list[str]) -> list[str]:
+    return [f"{CONNECTORS[n % len(CONNECTORS)]}{t}" for n, t in enumerate(titles)]
+
+
 def news_lines(news: dict, now: datetime, read: set[str] = frozenset()) -> list[str]:
     items = [i for day in news["days"] for i in day["items"]]
     since = (now - timedelta(hours=24)).timestamp()
@@ -304,7 +318,7 @@ def news_lines(news: dict, now: datetime, read: set[str] = frozenset()) -> list[
                 continue
             if item.get("url") in read:
                 continue  # 「お金の流れと背景」で読んだ記事は繰り返さない
-            if re.search(r"(^|[【\[(（])\s*PR\b", item["title"]):
+            if _is_ad(item["title"]):
                 continue  # 広告記事は読まない
             title = item.get("ja_title") if item["en"] else item["title"]
             if not title:
@@ -316,15 +330,33 @@ def news_lines(news: dict, now: datetime, read: set[str] = frozenset()) -> list[
             titles.append(f"{_clean(title)}。")
         if titles:
             lines.append(opening)
-            lines += [f"{CONNECTORS[n % len(CONNECTORS)]}{t}" for n, t in enumerate(titles)]
+            lines += _connected(titles)
         else:
             lines.append(f"{label}の新しいニュースは、読み上げられるものがありません。")
     if skipped:
         reason = ("翻訳が未設定のため" if news["translation"] == "off" else "翻訳できなかったため")
         lines.append(f"英語の記事の一部は、{reason}省いています。")
-    if news.get("failed"):
-        lines.append(f"なお、{len(news['failed'])}つの情報源は取得できませんでした。")
+    failed = [name for name in news.get("failed", []) if name not in _ai_sources()]
+    if failed:
+        lines.append(f"なお、{len(failed)}つの情報源は取得できませんでした。")
     return lines
+
+
+# ==================== AIのニュース ====================
+def ai_lines(news: dict, now: datetime) -> list[str]:
+    since = (now - timedelta(hours=AI_HOURS)).timestamp()
+    picked = [
+        item for day in news["days"] for item in day["items"]
+        if item["cat"] == "ai" and item["ts"] >= since and not _is_ad(item["title"])
+    ][:AI_LIMIT]
+    if not picked:
+        missing = [name for name in news.get("failed", []) if name in _ai_sources()]
+        if missing:
+            return [f"{'、'.join(missing)}を取得できなかったため、AIのニュースはお伝えできません。"]
+        return ["AIの新しいニュースは、読み上げられるものがありません。"]
+    sources = "、".join(dict.fromkeys(item["source"] for item in picked))
+    return [f"{sources}の、この2日間の見出しから、{len(picked)}件です。",
+            *_connected([f"{_clean(item['title'])}。" for item in picked])]
 
 
 # ==================== トレーダー ====================
@@ -391,6 +423,8 @@ def build() -> dict:
          lambda d: calendar_lines(d, now)),
         ("主なニュース", "news", "それでは、主なニュースをお伝えします。",
          lambda d: news_lines(d, now, read)),
+        ("AIのニュース", "news", "続いては、AI、人工知能に関するニュースを、まとめてお伝えします。",
+         lambda d: ai_lines(d, now)),
         ("トレーダーの発信", "traders", "最後は、トレーダーの発信です。", lambda d: trader_lines(d, now)),
     ]
     for title, key, bridge, make in parts:

@@ -140,6 +140,7 @@
   .news-item { --cat: #f59e0b; margin: 0 0 0.5rem; padding: 0.65rem 0.75rem; background: #1e2433; border-radius: 8px; border-left: 3px solid var(--cat); box-shadow: none; }
   .news-item.policy { --cat: #38bdf8; }
   .news-item.world { --cat: #a78bfa; }
+  .news-item.ai { --cat: #34d399; }
   .news-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.5rem; font-size: 0.72rem; color: #99a; margin-bottom: 0.25rem; }
   .news-meta .clock { font-variant-numeric: tabular-nums; color: #cbd5e1; }
   .news-meta .cat-label { color: var(--cat); font-weight: 700; }
@@ -298,6 +299,7 @@
           <button class="chip" data-cat="crypto" onclick="filterNews(this)">暗号資産</button>
           <button class="chip" data-cat="policy" onclick="filterNews(this)">金融政策</button>
           <button class="chip" data-cat="world" onclick="filterNews(this)">世界情勢</button>
+          <button class="chip" data-cat="ai" onclick="filterNews(this)">AI</button>
         </div>
         <details ontoggle="if (this.open) loadMarketNews()">
           <summary>株・為替・債券など相場全般のニュース (TradingView提供)</summary>

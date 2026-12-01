@@ -238,6 +238,8 @@ def headline_lines(news: dict | None, now: datetime, clean) -> tuple[list[str], 
     picked: dict[str, list[str]] = {}
     used: set[str] = set()
     for item in (i for day in news["days"] for i in day["items"]):
+        if item.get("cat") == "ai":
+            continue  # AIのニュースは専用の話題で読む
         title = item.get("ja_title") if item["en"] else item["title"]
         if not title or item["ts"] < since or re.search(r"(^|[【\[(（])\s*PR\b", item["title"]):
             continue
