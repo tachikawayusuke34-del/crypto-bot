@@ -12,13 +12,24 @@
   button, select { font: inherit; color: inherit; background: #1e2433; border: 1px solid #343d52; border-radius: 12px; cursor: pointer; }
   button:disabled { opacity: 0.4; cursor: default; }
   .stamp { text-align: center; color: #99a; font-size: 0.85rem; margin: 0 0 0.6rem; }
-  .now { background: #171c28; border-radius: 12px; padding: 0.8rem; min-height: 8.5rem; }
-  .now .section { color: #7ab; font-size: 0.85rem; font-weight: 700; }
-  .now .line { font-size: 1.15rem; margin: 0.3rem 0 0; }
-  #btn-play { width: 100%; min-height: 7.5rem; margin: 0.7rem 0; font-size: 1.9rem; font-weight: 700; background: #0172ad; border-color: #0172ad; color: #fff; }
+  .now { background: #171c28; border-radius: 12px; padding: 1rem; min-height: 42vh; max-height: 52vh; overflow-y: auto; }
+  .now .section { color: #7ab; font-size: 1rem; font-weight: 700; }
+  .now .line { font-size: 1.6rem; line-height: 1.65; margin: 0.4rem 0 0; }
+  .row { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 0.5rem; margin: 0.7rem 0; }
+  .row button { min-height: 5.5rem; font-weight: 700; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.25; }
+  .row .side { font-size: 0.9rem; }
+  .row .side b { font-size: 1.5rem; font-weight: 400; }
+  #btn-play { font-size: 1.5rem; background: #0172ad; border-color: #0172ad; color: #fff; }
   #btn-play.playing { background: #b45309; border-color: #b45309; }
-  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
-  .row button { min-height: 4.5rem; font-size: 1.1rem; font-weight: 700; }
+  /* 横向きのスマホ: 画面の高さが低いので、文章を横幅いっぱいに大きく表示する */
+  @media (orientation: landscape) and (max-height: 520px) {
+    main { max-width: none; padding: 0.5rem 1rem 1.5rem; }
+    .stamp { margin-bottom: 0.3rem; }
+    .now { min-height: 52vh; max-height: 56vh; padding: 0.7rem 1rem; }
+    .now .line { font-size: 1.85rem; line-height: 1.55; }
+    .row { margin: 0.5rem 0; }
+    .row button { min-height: 4.2rem; }
+  }
   .message { color: #f59e0b; font-size: 0.85rem; margin: 0.6rem 0; }
   ol { list-style: none; margin: 0.9rem 0; padding: 0; }
   ol button { width: 100%; min-height: 3.2rem; margin-bottom: 0.4rem; text-align: left; padding: 0 0.9rem; }
@@ -39,10 +50,10 @@
     <div class="section" id="now-section">音声ニュース</div>
     <p class="line" id="now-line">準備ができたら「再生」を押してください。</p>
   </div>
-  <button id="btn-play" disabled>▶ 再生</button>
   <div class="row">
-    <button id="btn-prev" disabled>⏮ 前の話題</button>
-    <button id="btn-next" disabled>次の話題 ⏭</button>
+    <button id="btn-prev" class="side" disabled><b>⏮</b>前の話題</button>
+    <button id="btn-play" disabled>▶ 再生</button>
+    <button id="btn-next" class="side" disabled><b>⏭</b>次の話題</button>
   </div>
   <p class="message" id="message" role="status" hidden></p>
   <ol id="sections"></ol>
